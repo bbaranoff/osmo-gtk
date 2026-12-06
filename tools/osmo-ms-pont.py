@@ -166,8 +166,8 @@ def _depot(nom, var):
 
 REPO = _depot("osmo-operator", "OSMO_OPERATOR_ROOT")
 OPERATOR = _depot("operator", "OPERATOR_ROOT")
-NO_RF = _depot("no_rf", "NO_RF_ROOT")
-SCRIPTS = _depot("scripts", "SCRIPTS_ROOT")
+NO_RF = _depot("interface", "INTERFACE_ROOT")   # [2026-12-06] the bridge (pont/) is in interface
+SCRIPTS = os.path.join(_depot("qosmo", "QOSMO_ROOT"), "scripts")   # [2026-12-06] magnetite-c139.sh went to qosmo
 ADDITION = _depot("addition", "ADDITION_ROOT")
 INSTALL_SH = os.path.join(REPO, "install.sh")
 # the Mobile tab: a firmware alone in an instance (4 by default, as banc-rssi), and Magnetite
