@@ -1,0 +1,7 @@
+osmo-gtk (0.1+git20261206.df38d87~noble1) noble; urgency=medium
+
+  * First package: osmo-gtk, taken out of osmo-operator on 2026-12-06.
+    Installed into /opt/GSM/osmo-gtk, the path the bench expects.
+    packaging/ppa.sh (osmo-operator) rewrites this entry from git at each upload.
+
+ -- bbaranoff <bastienbaranoff@hotmail.fr>  Sun, 06 Dec 2026 09:47:51 +0100

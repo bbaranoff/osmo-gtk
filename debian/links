@@ -1,0 +1,7 @@
+opt/GSM/osmo-gtk/tools/osmo-ms-pont.py usr/bin/osmo-gtk
+opt/GSM/osmo-gtk/tools/osmo-ms-pont.py usr/bin/constellation
+opt/GSM/osmo-gtk/tools/osmo-ms-pont.py usr/bin/iq-visual
+opt/GSM/osmo-gtk/tools/osmo-ms-pont.py usr/bin/osmo-ms-pont
+opt/GSM/osmo-gtk/tools/osmo-c123-gtk.py usr/bin/c123
+opt/GSM/osmo-gtk/tools/osmo-c123-gtk.py usr/bin/osmo-c123
+opt/GSM/osmo-gtk/tools/IC-gtk.py usr/bin/IC-gtk

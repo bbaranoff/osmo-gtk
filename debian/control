@@ -1,0 +1,16 @@
+Source: osmo-gtk
+Section: net
+Priority: optional
+Maintainer: bbaranoff <bastienbaranoff@hotmail.fr>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.6.2
+Homepage: https://github.com/bbaranoff/osmo-gtk
+Rules-Requires-Root: no
+
+Package: osmo-gtk
+Architecture: all
+Depends: ${misc:Depends}, python3, python3-gi, python3-gi-cairo, python3-cairo, gir1.2-gtk-3.0, python3-numpy
+Suggests: python3-kconfiglib, ipython3
+Description: GTK window of the GSM bench and the emulated C123 phone
+ The bench window (installation, Kconfig, tests, wiki tabs), the emulated
+ Motorola C123 screen and keypad, and their skins.
