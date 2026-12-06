@@ -1,0 +1,34 @@
+# osmo-gtk
+
+The bench's GTK windows, taken out of osmo-operator on 2026-12-06
+(see `HISTORY-osmo-operator.txt`).
+
+| file | what |
+|---|---|
+| `tools/osmo-ms-pont.py` | the bench window: the air (I/Q constellation), the network, the mobiles, the installation, the logs, Kconfig, tests, wiki |
+| `tools/osmo_gtk_{style,nav,pilote,fft,trames}.py` | its modules (style, navigation, remote control, FFT, frames) |
+| `tools/osmo-gtk-presentation.py` | the presentation mode |
+| `tools/osmo-c123-gtk.py` | the emulated Motorola C123 (screen and keypad of qosmocon, `/dev/shm/calypso_lcd`) |
+| `tools/IC-gtk.py` | the chips of the phone |
+| `data/` | the phone skins (`<skin>.jpg` + `<skin>-zones.json`): c115, c123, c139, c155, dpl10, j100, k220 |
+
+## Commands
+
+    make install        # BINDIR=/usr/local/bin by default
+
+- `osmo-gtk` (also `constellation`, `iq-visual`, `osmo-ms-pont`): the window;
+- `c123` (also `osmo-c123`): the phone, `c123 --modele c139`, `c123 --instance 2`;
+- `IC-gtk`: the chips.
+
+The window and `c123` print their role in yellow at start.
+
+## Dependencies
+
+The system python3 with PyGObject: `apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0`,
+and `python3-numpy`.
+
+The window drives the bench: it expects its neighbour repositories next to it or in
+`$GSM_ROOT` (`/opt/GSM`), each overridable by its variable:
+`osmo-operator` (`OSMO_OPERATOR_ROOT`: start.sh, tools, checks, kconfig, wiki),
+`operator` (`OPERATOR_ROOT`), `no_rf` (`NO_RF_ROOT`), `scripts` (`SCRIPTS_ROOT`),
+`addition` (`ADDITION_ROOT`).

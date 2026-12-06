@@ -1,0 +1,13 @@
+80b81fb 2026-12-04 osmo-gtk : mode clair, une seule regle de molette ; le pont n emet plus ARFCN 514
+6bf6a32 2026-12-04 Profil commun du banc ; arrets propres a chaque run ; journaux d osmo-gtk qui suivent
+71a2d59 2026-12-04 L operateur dans osmo-operator ; start.sh en 5 phases ; norf ; parametres des mobiles en un seul endroit
+e97ccc2 2026-12-04 osmo-gtk : presentation page par page sur l instance qui tourne
+a553ba1 2026-12-04 osmo-gtk : une seule presentation pour toute la fenetre
+51cf69a 2026-12-04 osmo-gtk, onglet Mobile : journaux QEMU, DSP, pont et air au choix quand l instance les a
+236967b 2026-12-04 osmo-gtk : le Magnetite du banc reconnu (journal, image C139) ; rvinterf a « Demarrage Magnetite »
+df4baa5 2026-12-04 osmo-gtk : « Demarrage Magnetite » (conditions verifiees) et telephone du banc au choix
+603947b 2026-12-04 Mobile : « ms-magnetite » (start.sh --ms-only X --ms-magnetite --gapk) ; Puces : trains du journal du bus seulement
+cc9d7f2 2026-12-04 osmo-gtk : vocodeur du banc au choix (ROM | gapk) a cote de « Demarrage complet »
+0b979ce 2026-12-04 ISO --fast : une seule pile Osmocom, image fast dediee ; onglet Mobile coherent
+334446f 2026-12-04 commit
+70c3c62 2026-12-03 build.sh --fast : paquets de la release debs-23032026
