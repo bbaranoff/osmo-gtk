@@ -165,18 +165,55 @@ def _depot(nom, var):
 
 
 REPO = _depot("osmo-operator", "OSMO_OPERATOR_ROOT")
+
+
+# [2026-12-10] THE MIGRATION TO THE PPA. osmo-operator is being split into packages
+# (osmo-ppa/operator-full/MIGRATION.md): the core is migrated (operator, interface, pbx,
+# osmocom-bb, qosmo, c54x: the commands osmocom, interface, pbx, dspcon, qosmocon, mobile), and 26
+# logical modules are out of it (osmo-banc-<module>, installed into /opt/GSM/<module>, their files
+# at the SAME paths as in osmo-operator). This window follows that migration: every tool is taken
+# from the module that now holds it, and from osmo-operator only while it is not migrated (or not
+# installed). The branch osmo-operator of osmo-gtk is the state from before the migration, the
+# one osmo-operator itself clones. OSMO_MODULE_<NAME>_ROOT: another tree for a module.
+def module(nom):
+    """The tree of a migrated module: $OSMO_MODULE_<NAME>_ROOT, a clone next to this one, or $GSM_ROOT/<nom>."""
+    return _depot(nom, "OSMO_MODULE_%s_ROOT" % nom.upper().replace("-", "_"))
+
+
+def arbre(rel, *modules):
+    """The tree that holds rel: the first of the modules that has it, else osmo-operator, else None."""
+    for m in modules:
+        if os.path.exists(os.path.join(module(m), rel)):
+            return module(m)
+    if os.path.exists(os.path.join(REPO, rel)):
+        return REPO
+    return None
+
+
+def outil(rel, *modules):
+    """Path of a tool (see arbre); missing everywhere: where its module will put it."""
+    d = arbre(rel, *modules)
+    return os.path.join(d or (module(modules[0]) if modules else REPO), rel)
+
+
+def migre():
+    """The core of the bench is installed from the PPA: its commands are there."""
+    return all(shutil.which(c) for c in ("osmocom", "interface", "dspcon", "qosmocon", "mobile"))
 OPERATOR = _depot("operator", "OPERATOR_ROOT")
 NO_RF = _depot("interface", "INTERFACE_ROOT")   # [2026-12-06] the bridge (pont/) is in interface
 SCRIPTS = os.path.join(_depot("qosmo", "QOSMO_ROOT"), "scripts")   # [2026-12-06] magnetite-c139.sh went to qosmo
 ADDITION = _depot("addition", "ADDITION_ROOT")
-INSTALL_SH = os.path.join(REPO, "install.sh")
+INSTALL_SH = os.path.join(REPO, "install.sh")       # not migrated: operator-full replaces it (Installation tab)
+TELEPHONE_SH = os.path.join(GTK_REPO, "tools", "osmo-gtk-telephone.sh")   # the phone of the migrated bench
+LAUNCH_SH = outil("launch.sh", "scheduler")
+START_SH = outil("start.sh", "scheduler")
 # the Mobile tab: a firmware alone in an instance (4 by default, as banc-rssi), and Magnetite
-FW_SEUL = os.path.join(REPO, "tools", "osmo-firmware-seul.sh")
-A5_SH = os.path.join(REPO, "tools", "osmo-chiffrement.sh")
+FW_SEUL = outil("tools/osmo-firmware-seul.sh", "fleet")
+A5_SH = outil("tools/osmo-chiffrement.sh", "ciphering")
 FW_INSTANCE = 4
-MS_AJOUTER = os.path.join(REPO, "tools", "osmo-ms-ajouter.sh")   # tab "Mobile": one more phone on the air
-WG_SH = os.path.join(REPO, "tools", "osmo-wg.sh")                # tab "Reseau": the WAN tunnel
-BANC_ARGS = os.path.join(REPO, "tools", "osmo-banc-args.sh")     # ... and the WAN / LoRa start options of the bench
+MS_AJOUTER = outil("tools/osmo-ms-ajouter.sh", "fleet")   # tab "Mobile": one more phone on the air
+WG_SH = outil("tools/osmo-wg.sh", "wireguard")                # tab "Reseau": the WAN tunnel
+BANC_ARGS = outil("tools/osmo-banc-args.sh", "wan")     # ... and the WAN / LoRa start options of the bench
 C123_GTK = os.path.join(GTK_REPO, "tools", "osmo-c123-gtk.py")
 # display names of the osmocom-bb boards (the LIST of boards is read from the disk; a board
 # missing here is shown under its directory name)
@@ -185,7 +222,10 @@ FW_MODELES = {"magnetite": "FreeCalypso Magnetite (vrai firmware TI du Motorola 
               "compal_e99": "Motorola C155", "gta0x": "Openmoko GTA01/GTA02", "pirelli_dpl10": "Pirelli DP-L10",
               "se_j100": "Sony Ericsson J100i", "fcdev3b": "FreeCalypso FCDEV3B", "gtm900b": "Huawei GTM900-B",
               "mt62xx": "MediaTek MT62xx"}
-MG_SH = os.path.join(SCRIPTS, "magnetite-c139.sh")
+MG_SH = outil("scripts/magnetite-c139.sh", "magnetite")
+if not os.path.exists(MG_SH) and os.path.exists(os.path.join(SCRIPTS, "magnetite-c139.sh")):
+    MG_SH = os.path.join(SCRIPTS, "magnetite-c139.sh")
+MG_DEMARRAGE = outil("tools/osmo-demarrage-magnetite.sh", "magnetite")
 MG_IMG = os.path.join(GSM_ROOT, "firmware", "magnetite", "c139-flash.img")
 MG_PID = "/dev/shm/magnetite/qemu.pid"
 # its OWN screen and keypad: the defaults of magnetite-c139.sh (/dev/shm/calypso_lcd,
@@ -878,17 +918,32 @@ class _JournalDefilant:
 
 
 C54X = os.path.dirname(RUN_SH)
-WIKI = os.path.join(REPO, "wiki")
-NOTEBOOKS = sorted(os.path.join(WIKI, f) for f in (os.listdir(WIKI) if os.path.isdir(WIKI) else [])
-                   if f.endswith(".ipynb"))
+# [2026-12-10] THE WIKI FOLLOWS THE MIGRATION: osmo-operator's wiki/ went to the modules (doc, scheduler,
+# magnetite, wan, ism, sim, lora-link, security...). Every installed module adds its wiki/ (its .md
+# pages and its notebooks) and the core its README; osmo-operator's wiki only while it is there.
+MODULES_COEUR = ("operator", "interface", "pbx", "qosmo", "c54x_exe")
+MODULES_BANC = ("4g", "build", "capture", "ciphering", "desktop", "doc", "dongle", "fft", "fleet", "gapk", "gprs",
+                "ism", "lora-link", "magnetite", "node", "ofono", "perf", "rescue", "scheduler", "security", "sim",
+                "sms", "ss7", "transceiver", "wan", "wireguard")
+WIKIS = [(m, os.path.join(module(m), "wiki")) for m in MODULES_BANC if os.path.isdir(os.path.join(module(m), "wiki"))]
+if os.path.isdir(os.path.join(REPO, "wiki")):
+    WIKIS.append(("osmo-operator", os.path.join(REPO, "wiki")))
+WIKI = WIKIS[0][1] if WIKIS else os.path.join(module("doc"), "wiki")
+NOTEBOOKS = sorted(os.path.join(d, f) for _m, d in WIKIS for f in os.listdir(d) if f.endswith(".ipynb"))
 
 
 def _pages_wiki():
-    p = [("README (osmo-operator)", os.path.join(REPO, "README.md"))]
-    if os.path.isdir(WIKI):
-        noms = sorted(f for f in os.listdir(WIKI) if f.endswith(".md"))
+    p = [("README (%s)" % m, os.path.join(module(m), "README.md")) for m in MODULES_COEUR]
+    p.append(("README (osmo-operator)", os.path.join(REPO, "README.md")))
+    vus = set()
+    for m, d in WIKIS:
+        noms = sorted(f for f in os.listdir(d) if f.endswith(".md"))
         noms.sort(key=lambda f: f != "Home.md")
-        p += [(f[:-3].replace("-", " "), os.path.join(WIKI, f)) for f in noms]
+        for f in noms:
+            if f in vus:                 # the same page copied into several modules: once
+                continue
+            vus.add(f)
+            p.append(("%s : %s" % (m, f[:-3].replace("-", " ")), os.path.join(d, f)))
     for f in ("README.md", "LAUNCH.md", "MAILBOX.md", "proof_toa_23.md"):
         p.append(("c54x_exe : " + f[:-3], os.path.join(C54X, f)))
     d = os.path.join(C54X, "docs")
@@ -1010,21 +1065,21 @@ def _tests():
                       tt + ["run", suite], OPERATOR, True, "arret"))
         T.append(("TTCN-3 (osmo-ttcn3-hacks + TITAN)", "TTCN : toutes les suites + zip", ["bash", "-c",
                   "bash scripts/ttcn.sh run && bash scripts/ttcn.sh pack"], OPERATOR, True, "arret"))
-    if os.path.exists(os.path.join(REPO, "tools", "dsp-dump-test.sh")):
+    if os.path.exists(os.path.join(REPO, "tools", "dsp-dump-test.sh")):   # not migrated
         T.append(("DSP : la ROM lue dans l'emulation", "Dump complet du DSP (compal_dsp_dump) compare a la vraie ROM, ~4 min",
                   ["bash", "tools/dsp-dump-test.sh"], REPO, True, ""))
     T += [
         ("Depot : verifications", "Verification de l'installation (install.sh --only verify)", ["bash", "install.sh", "--only", "verify"], REPO, True, ""),
-        ("Depot : verifications", "Sante de chaque composant Osmocom (global_check.sh)", ["bash", "checks/global_check.sh"], REPO, True, "banc"),
-        ("Depot : verifications", "Toutes les verifications (check_all.sh)", ["bash", "checks/check_all.sh"], REPO, True, "banc"),
-        ("Depot : verifications", "SS7 : architecture inter-STP (ss7_check.sh)", ["bash", "checks/ss7_check.sh"], REPO, True, "banc"),
-        ("Depot : verifications", "SS7 sur le WAN (wan_ss7_check.sh)", ["bash", "checks/wan_ss7_check.sh"], REPO, True, "banc"),
-        ("Depot : verifications", "Resume des operateurs (operator_summary.sh)", ["bash", "checks/operator_summary.sh"], REPO, True, "banc"),
-        ("Depot : verifications", "Annuaire des abonnes (annuaire.sh)", ["bash", "checks/annuaire.sh"], REPO, True, "banc"),
-        ("Depot : verifications", "Diagnostic inter-STP (diag-interstp.sh)", ["bash", "checks/diag-interstp.sh"], REPO, True, "banc"),
-        ("Depot : verifications", "Diagnostic STP de l'operateur (diag-stp-operator.sh)", ["bash", "checks/diag-stp-operator.sh"], REPO, True, "banc"),
-        ("Depot : verifications", "Dump de toutes les VTY (vty-debug-dump.sh)", ["bash", "checks/vty-debug-dump.sh"], REPO, True, "banc"),
-        ("Depot : verifications", "Console SS7 : toutes les commandes (test-console.sh)", ["bash", "navigation/test-console.sh"], REPO, True, "banc"),
+        ("Depot : verifications", "Sante de chaque composant Osmocom (global_check.sh)", ["bash", "checks/global_check.sh"], (arbre("checks/global_check.sh", "ss7") or REPO), True, "banc"),
+        ("Depot : verifications", "Toutes les verifications (check_all.sh)", ["bash", "checks/check_all.sh"], (arbre("checks/check_all.sh", "ss7") or REPO), True, "banc"),
+        ("Depot : verifications", "SS7 : architecture inter-STP (ss7_check.sh)", ["bash", "checks/ss7_check.sh"], (arbre("checks/ss7_check.sh", "ss7") or REPO), True, "banc"),
+        ("Depot : verifications", "SS7 sur le WAN (wan_ss7_check.sh)", ["bash", "checks/wan_ss7_check.sh"], (arbre("checks/wan_ss7_check.sh", "ss7") or REPO), True, "banc"),
+        ("Depot : verifications", "Resume des operateurs (operator_summary.sh)", ["bash", "checks/operator_summary.sh"], (arbre("checks/operator_summary.sh", "ss7") or REPO), True, "banc"),
+        ("Depot : verifications", "Annuaire des abonnes (annuaire.sh)", ["bash", "checks/annuaire.sh"], (arbre("checks/annuaire.sh", "ss7") or REPO), True, "banc"),
+        ("Depot : verifications", "Diagnostic inter-STP (diag-interstp.sh)", ["bash", "checks/diag-interstp.sh"], (arbre("checks/diag-interstp.sh", "ss7") or REPO), True, "banc"),
+        ("Depot : verifications", "Diagnostic STP de l'operateur (diag-stp-operator.sh)", ["bash", "checks/diag-stp-operator.sh"], (arbre("checks/diag-stp-operator.sh", "ss7") or REPO), True, "banc"),
+        ("Depot : verifications", "Dump de toutes les VTY (vty-debug-dump.sh)", ["bash", "checks/vty-debug-dump.sh"], (arbre("checks/vty-debug-dump.sh", "ss7") or REPO), True, "banc"),
+        ("Depot : verifications", "Console SS7 : toutes les commandes (test-console.sh)", ["bash", "navigation/test-console.sh"], (arbre("navigation/test-console.sh", "ss7") or REPO), True, "banc"),
         ("Depot : verifications", "Etat CS7 (scripts/check.sh)", ["bash", "scripts/check.sh"], OPERATOR, True, "banc"),
     ]
 
@@ -1866,8 +1921,19 @@ class Fenetre(Gtk.Window):
         racine.pack_start(haut, False, False, 0)
         self.b_go = Gtk.Button(label="Demarrer le banc")
         self.b_go.get_style_context().add_class("suggested-action")
-        self.b_go.set_tooltip_text("launch.sh --service : tout le banc (coeur, chaine, mobile, pont)")
-        self.b_go.connect("clicked", lambda *_: self.lancer([], brut=["bash", os.path.join(REPO, "launch.sh"), "--service"]))
+        # [2026-12-10] THE BENCH OF THE PPA when its core is installed (migre()): osmocom (the network),
+        # interface (the air), pbx when installed, then the phone (dspcon, qosmocon, mobile, in the
+        # background: tools/osmo-gtk-telephone.sh). Otherwise launch.sh, from the scheduler module or
+        # osmo-operator.
+        if migre():
+            self.b_go.set_tooltip_text("banc du PPA : osmocom, interface, pbx (s il est installe), puis le telephone : "
+                                       "dspcon, qosmocon, mobile (tools/osmo-gtk-telephone.sh)")
+            self.b_go.connect("clicked", lambda *_: self.lancer([], brut=["bash", "-c",
+                              "osmocom all && interface && { ! command -v pbx >/dev/null || pbx; } && bash \"$0\" start",
+                              TELEPHONE_SH]))
+        else:
+            self.b_go.set_tooltip_text("%s --service : tout le banc (coeur, chaine, mobile, pont)" % LAUNCH_SH)
+            self.b_go.connect("clicked", lambda *_: self.lancer([], brut=["bash", LAUNCH_SH, "--service"]))
         self.b_stop = Gtk.Button(label="Arreter")
         self.b_stop.get_style_context().add_class("destructive-action")
         # [2026-12-02] THE MAIN STOP STOPS EVERYTHING THIS WINDOW CAN START: the
@@ -1875,9 +1941,17 @@ class Fenetre(Gtk.Window):
         # (tab Mobile), the lone firmware (instance 4, which the bench's own
         # stop spares on purpose) and Magnetite. The 4G has its own icon.
         self.b_stop.set_tooltip_text("TOUT : le banc (coeur, radio, mobile), la chaine seule, les telephones ajoutes, le firmware seul, Magnetite")
-        self.b_stop.connect("clicked", lambda *_: self.lancer([], brut=["bash", "-c",
-                            "systemctl stop osmo-banc; bash '%s' --stop; bash '%s' retirer tous; bash '%s' stop; bash '%s' stop; true"
-                            % tuple(x.replace("'", "") for x in (RUN_SH, MS_AJOUTER, FW_SEUL, MG_SH))]))
+        # (each tool only when present: a module not installed has nothing to stop)
+        arrets = []
+        if migre():
+            arrets += ["bash '%s' stop" % TELEPHONE_SH.replace("'", ""),
+                       "command -v pbx >/dev/null && pbx stop", "interface stop", "osmocom stop"]
+        else:
+            arrets += ["systemctl stop osmo-banc"]
+        for f, a in ((RUN_SH, "--stop"), (MS_AJOUTER, "retirer tous"), (FW_SEUL, "stop"), (MG_SH, "stop")):
+            if os.path.exists(f):
+                arrets.append("bash '%s' %s" % (f.replace("'", ""), a))
+        self.b_stop.connect("clicked", lambda *_: self.lancer([], brut=["bash", "-c", "; ".join(arrets) + "; true"]))
         # THE CHAIN ALONE STOPS ALONE: run.sh --stop takes the Calypso chain of
         # instance 1 down (DSP, ARM, osmocon, bridge - and what hangs on it);
         # the core network, a systemd matter, is not touched.
@@ -1997,7 +2071,7 @@ class Fenetre(Gtk.Window):
                 self.c_a5.handler_block(self._c_a5_h)
                 self.c_a5.set_active(self.c_a5_valeurs.index("a5 0"))
                 self.c_a5.handler_unblock(self._c_a5_h)
-            self.lancer([], brut=["bash", os.path.join(REPO, "tools", "osmo-demarrage-magnetite.sh")])
+            self.lancer([], brut=["bash", MG_DEMARRAGE])
         self.b_go_mg.connect("clicked", demarrage_magnetite)
         # the settings: one button that SAYS them ("osmocom · ROM · A5/1"), a popover to change them
         self.b_reglages = Gtk.MenuButton()
@@ -2640,12 +2714,26 @@ class Fenetre(Gtk.Window):
         b.set_border_width(6)
         haut = Gtk.Box(spacing=6)
         b.pack_start(haut, False, False, 0)
-        boutons = (("Verifier", "install.sh --check (sans root)", lambda: self.install_verifier()),
-                   ("Installer l'etape", "install.sh --only <etape>", lambda: self._install(["--only", self._etape()])),
-                   ("Reinstaller l'etape", "install.sh --only <etape> --reinstall",
-                    lambda: self._install(["--only", self._etape(), "--reinstall"])),
-                   ("Simulation", "install.sh --dry-run : parcourt tout, sans effet", lambda: self._install(["--dry-run"], root=False)),
-                   ("Tout installer", "install.sh : toutes les etapes, dans l'ordre", lambda: self._install([])))
+        # [2026-12-10] THE BENCH OF THE PPA: operator-full installs it (apt, git or source), and its
+        # status lists the modules of the core, package, state, version, origin. install.sh
+        # (osmo-operator) only without it.
+        self._ppa = bool(shutil.which("operator-full"))
+        if self._ppa:
+            boutons = (("Etat", "operator-full status : chaque module du coeur, installe ou non, version, origine",
+                        lambda: self.install_verifier()),
+                       ("Installer (PPA)", "sudo operator-full install apt : les paquets du PPA ppa:pl4ystore/ppa",
+                        lambda: self._install(["install", "apt"])),
+                       ("Installer depuis git", "sudo operator-full install git : les depots tels qu ils sont, construits ici (long)",
+                        lambda: self._install(["install", "git"])),
+                       ("Simulation", "operator-full install apt --dry-run : les etapes, sans effet",
+                        lambda: self._install(["install", "apt", "--dry-run"], root=False)))
+        else:
+            boutons = (("Verifier", "install.sh --check (sans root)", lambda: self.install_verifier()),
+                       ("Installer l'etape", "install.sh --only <etape>", lambda: self._install(["--only", self._etape()])),
+                       ("Reinstaller l'etape", "install.sh --only <etape> --reinstall",
+                        lambda: self._install(["--only", self._etape(), "--reinstall"])),
+                       ("Simulation", "install.sh --dry-run : parcourt tout, sans effet", lambda: self._install(["--dry-run"], root=False)),
+                       ("Tout installer", "install.sh : toutes les etapes, dans l'ordre", lambda: self._install([])))
         for lab, tip, f in boutons:
             bt = Gtk.Button(label=lab)
             bt.set_tooltip_text(tip)
@@ -2658,9 +2746,12 @@ class Fenetre(Gtk.Window):
         # state markup, slug, label, mandatory, after, state text
         self.install_store = Gtk.ListStore(str, str, str, str, str, str)
         vue = Gtk.TreeView(model=self.install_store)
-        for i, titre in ((0, ""), (1, "etape"), (2, "description"), (3, ""), (4, "apres"), (5, "etat")):
+        titres = ((0, ""), (1, "module"), (2, "paquet"), (3, "etat"), (4, "version"), (5, "origine")) if self._ppa else \
+            ((0, ""), (1, "etape"), (2, "description"), (3, ""), (4, "apres"), (5, "etat"))
+        for i, titre in titres:
             vue.append_column(Gtk.TreeViewColumn(titre, Gtk.CellRendererText(), **({"markup": 0} if i == 0 else {"text": i})))
-        vue.connect("row-activated", lambda *_: self._install(["--only", self._etape()]))
+        if not self._ppa:
+            vue.connect("row-activated", lambda *_: self._install(["--only", self._etape()]))
         self.install_vue = vue
         sw = Gtk.ScrolledWindow()
         sw.set_size_request(-1, 260)
@@ -2679,6 +2770,10 @@ class Fenetre(Gtk.Window):
         return re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", txt)
 
     def install_lister(self):
+        if self._ppa:
+            self.install_racine.set_text("operator-full (PPA)")
+            self.install_verifier()
+            return
         try:
             out = subprocess.run(["bash", INSTALL_SH, "--list"], capture_output=True, text=True, timeout=20,
                                  env=dict(os.environ, NO_COLOR="1"), cwd=REPO).stdout
@@ -2697,6 +2792,17 @@ class Fenetre(Gtk.Window):
         self.install_verifier()
 
     def install_verifier(self):
+        if self._ppa:
+            def etat():
+                try:
+                    out = subprocess.run(["operator-full", "status"], capture_output=True, text=True, timeout=60,
+                                         env=dict(os.environ, NO_COLOR="1")).stdout
+                except (OSError, subprocess.TimeoutExpired) as e:
+                    out = "operator-full status : %s\n" % e
+                GLib.idle_add(self._etats_ppa, self._sans_couleur(out))
+            threading.Thread(target=etat, daemon=True).start()
+            return
+
         def faire():
             try:
                 out = subprocess.run(["bash", INSTALL_SH, "--check"], capture_output=True, text=True, timeout=120,
@@ -2720,6 +2826,21 @@ class Fenetre(Gtk.Window):
         self._remplir(self.install_log, "$ install.sh --check\n" + out)
         return False
 
+    def _etats_ppa(self, out):
+        """operator-full status: one line per module (module, package, state, version, origin)."""
+        self.install_store.clear()
+        for l in out.splitlines()[1:]:
+            c = l.split()
+            if len(c) < 3 or l.startswith(" ") or ":" in c[0]:
+                continue
+            ok = c[2].startswith("install")
+            v = c[3] if len(c) > 3 else ""
+            o = " ".join(c[4:]) if len(c) > 4 else ""
+            self.install_store.append(['<span foreground="%s">●</span>' % style.tm("#50FA7B" if ok else "#FF5555"),
+                                       c[0], c[1], c[2], v, o])
+        self._remplir(self.install_log, "$ operator-full status\n" + out)
+        return False
+
     def _ecrire_install(self, txt):
         self._ajouter_couleur(self.install_log, txt)
         return False
@@ -2728,9 +2849,9 @@ class Fenetre(Gtk.Window):
         if "--only" in args and not self._etape():
             self._ecrire_install("choisir une etape dans la liste\n")
             return
-        argv = ["bash", INSTALL_SH] + args
+        argv = (["operator-full"] if self._ppa else ["bash", INSTALL_SH]) + args
         self._remplir(self.install_log, "$ %s%s\n" % (" ".join(argv), "   [root]" if root else ""))
-        self.lancer([], argv=argv, cwd=REPO, ecrire=self._ecrire_install, root=root, env={"GSM_ROOT": GSM_ROOT},
+        self.lancer([], argv=argv, cwd=REPO if os.path.isdir(REPO) else "/", ecrire=self._ecrire_install, root=root, env={"GSM_ROOT": GSM_ROOT},
                     apres=lambda rc: self.install_verifier())
 
     # ══ THE FIRMWARES of the Mobile tab (its launcher: _onglet_mobile) ═════
@@ -3017,7 +3138,7 @@ class Fenetre(Gtk.Window):
             # as the bench does it: start.sh --ms-only X --ms-magnetite --gapk | --vocoder-rom
             self._mo_commande(["--ms-only", x, "--ms-magnetite",
                                "--gapk" if (self.mo_voc.get_active_id() or "gapk") == "gapk" else "--vocoder-rom"],
-                              script=os.path.join(REPO, "start.sh"),
+                              script=START_SH,
                               env={"MAGNETITE_FLASH": os.path.join(GSM_ROOT, "firmware", "magnetite", c[1])}, voulu=x)
         elif app == "aucun" or self._fw_app(c) != "layer1":
             self._mo_commande(["start", c[0], c[1]], script=FW_SEUL, env={"OSMO_FW_INSTANCE": x}, voulu=x)
@@ -5245,6 +5366,8 @@ class Fenetre(Gtk.Window):
             ecrire("$ %s\n" % " ".join(argv))
         env = dict({"NO_COLOR": "1"}, **(env or {}))
         cwd = cwd or os.path.dirname(RUN_SH)
+        if not os.path.isdir(cwd):          # a tree not installed (osmo-operator gone, module absent): run from the root of the bench
+            cwd = GSM_ROOT if os.path.isdir(GSM_ROOT) else "/"
 
         def ligne(t):
             GLib.idle_add(ecrire, re.sub(r"\x1b\[[0-9;]*m", "", t))
@@ -5278,7 +5401,7 @@ class Fenetre(Gtk.Window):
         self.ts_phase = False
         try:
             if subprocess.run(["pgrep", "-f", "osmo-ts-probe.py"], capture_output=True).returncode != 0:
-                subprocess.Popen(["/usr/bin/python3", os.path.join(REPO, "tools", "osmo-ts-probe.py")], stdin=subprocess.DEVNULL,
+                subprocess.Popen(["/usr/bin/python3", outil("tools/osmo-ts-probe.py", "capture")], stdin=subprocess.DEVNULL,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         except OSError:
             pass
@@ -5366,7 +5489,7 @@ class Fenetre(Gtk.Window):
                     return subprocess.run(a, capture_output=True, text=True, timeout=20).stdout.strip()
                 except (OSError, subprocess.SubprocessError):
                     return ""
-            st = os.path.join(REPO, "tools", "conky-osmo-status.sh")
+            st = outil("tools/conky-osmo-status.sh", "desktop")
             try:
                 with open("/proc/loadavg") as fh:
                     charge = fh.read().split()[0]
@@ -5755,9 +5878,57 @@ def _role(texte):
     sys.stderr.write(("\033[1;33m%s\033[0m\n" if sys.stderr.isatty() else "%s\n") % texte)
 
 
+# [2026-12-10] WHAT FOLLOWS THE PPA, AND WHAT DOES NOT: osmo-ms-pont.py --migration. For every tool of the
+# window: the module that holds it now (package osmo-banc-<module>), and where it is taken from on
+# THIS machine: the installed module (PPA), osmo-operator (not migrated, or module not installed), or
+# nowhere (that feature of the window has nothing to run).
+OUTILS = (
+    ("Demarrer le banc (sans le coeur du PPA)", "launch.sh", ("scheduler",)),
+    ("start.sh (profil, Magnetite, couches 1)", "start.sh", ("scheduler",)),
+    ("Chiffrement A5 (barre du banc)", "tools/osmo-chiffrement.sh", ("ciphering",)),
+    ("Profil du banc, vocodeur, WAN/LoRa", "tools/osmo-banc-args.sh", ("wan",)),
+    ("Telephones ajoutes (onglet Mobile)", "tools/osmo-ms-ajouter.sh", ("fleet",)),
+    ("Firmware seul (onglet Mobile)", "tools/osmo-firmware-seul.sh", ("fleet",)),
+    ("Tunnel WAN (onglet Reseau)", "tools/osmo-wg.sh", ("wireguard",)),
+    ("Demarrage Magnetite", "tools/osmo-demarrage-magnetite.sh", ("magnetite",)),
+    ("Magnetite C139 (QEMU)", "scripts/magnetite-c139.sh", ("magnetite",)),
+    ("Sonde des timeslots", "tools/osmo-ts-probe.py", ("capture",)),
+    ("Etat conky", "tools/conky-osmo-status.sh", ("desktop",)),
+    ("Verifications SS7 (onglet Tests)", "checks/ss7_check.sh", ("ss7",)),
+    ("Verifications Osmocom (global_check.sh)", "checks/global_check.sh", ()),
+    ("Kconfig du demarrage", "kconfig/start/Kconfig", ()),
+    ("Kconfig du build et de l ISO", "Kconfig", ()),
+    ("start-config.sh (Kconfig, Infos)", "tools/start-config.sh", ()),
+    ("Installation pas a pas (install.sh)", "install.sh", ()),
+    ("Dump du DSP (onglet Tests)", "tools/dsp-dump-test.sh", ()),
+)
+
+
+def rapport_migration():
+    print("coeur du PPA (osmocom, interface, dspcon, qosmocon, mobile) : %s ; operator-full : %s ; osmo-operator : %s"
+          % ("installe" if migre() else "ABSENT", shutil.which("operator-full") or "ABSENT",
+             REPO if os.path.isdir(REPO) else "absent"))
+    print("%-42s %-36s %-14s %s" % ("fonction", "outil", "module", "pris dans"))
+    for nom, rel, mods in OUTILS:
+        d = arbre(rel, *mods)
+        if d is None:
+            ou = "NULLE PART (%s)" % ("module %s non installe : apt install %s" % (mods[0], " ".join(
+                "osmo-banc-" + m for m in mods)) if mods else "pas migre, osmo-operator absent")
+        elif d == REPO:
+            ou = "osmo-operator (%s)" % ("pas migre" if not mods else "module %s non installe" % mods[0])
+        else:
+            ou = "PPA : %s" % d
+        print("%-42s %-36s %-14s %s" % (nom, rel, mods[0] if mods else "-", ou))
+    print("wiki : %s" % (", ".join(m for m, _ in WIKIS) or "aucun"))
+
+
 def main():
+    if "--migration" in sys.argv[1:]:
+        rapport_migration()
+        return
     ap = argparse.ArgumentParser(description="constellation : le banc (demarrage, air I/Q, coeur, mobile L23, installation)")
     ap.add_argument("--demo", action="store_true", help="rafales aleatoires, sans la chaine")
+    ap.add_argument("--migration", action="store_true", help="ce qui suit le PPA et ce qui ne le suit pas, puis sort")
     ap.add_argument("--onglet", help="page ouverte, par son identifiant (Air, Core, L23, Journaux, Kconfig, Tests, Trames, FFT, Puces, Mobile, Reseau, "
                     "Telephones, Trunk SIP, Notebooks, Wiki, Infos, Installation, Etat, Network Monitor) ou par le nom affiche")
     a = ap.parse_args()

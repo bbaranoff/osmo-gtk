@@ -12,6 +12,19 @@ The bench's GTK windows, taken out of osmo-operator on 2026-12-06
 | `tools/IC-gtk.py` | the chips of the phone |
 | `data/` | the phone skins (`<skin>.jpg` + `<skin>-zones.json`): c115, c123, c139, c155, dpl10, j100, k220 |
 
+## Branches
+
+- `main` follows the migration of the bench to the PPA (`ppa:pl4ystore/ppa`,
+  osmo-ppa/operator-full/MIGRATION.md). With the core installed (`operator-dsp` or `operator-full`:
+  `osmocom`, `interface`, `pbx`, `dspcon`, `qosmocon`, `mobile`), « Demarrer le banc » runs `osmocom`,
+  `interface`, `pbx`, then the phone (`tools/osmo-gtk-telephone.sh`: dspcon, qosmocon, mobile in the
+  background, logs in /tmp/calypso/logs), and the Installation tab is `operator-full`. Every other tool
+  is taken from the module that now holds it (package `osmo-banc-<module>`, `/opt/GSM/<module>`), and
+  from osmo-operator only while it is not migrated or its module is not installed.
+  `osmo-gtk --migration` says, tool by tool, where it is taken from on this machine.
+- `osmo-operator`: the state from before the migration, driving osmo-operator (start.sh, launch.sh,
+  tools/, kconfig/). osmo-operator clones this branch (Dockerfile, update.sh: `OSMO_GTK_REF`).
+
 ## Commands
 
     make install        # BINDIR=/usr/local/bin by default
