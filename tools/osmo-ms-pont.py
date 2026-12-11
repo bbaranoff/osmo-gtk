@@ -148,27 +148,11 @@ RUN_SH = os.environ.get("RUN_SH", os.path.join(GSM_ROOT, "c54x_exe", "run.sh"))
 RUNDIR = os.environ.get("RUNDIR", "/tmp/c54x-pont")
 PORT = int(os.environ.get("OSMO_MS_PONT_PORT", "6790"))
 ETAPES = ("dsp", "qemu", "osmocon", "mobile", "pont")
-# [2026-12-06] This window is the osmo-gtk repository (GTK_REPO: its tools/ and data/ skins);
-# the bench it drives is osmo-operator (REPO: start.sh, tools/, checks/, kconfig/, wiki/,
-# install.sh) and its neighbours: operator (the network scripts), no_rf (the bridge),
-# scripts (the bench scripts), addition (the supplements).
+# This window lives in the osmo-gtk repository (GTK_REPO: its tools/ and data/ skins), branch
+# osmo-operator: it drives the osmo-operator monorepo (REPO), cloned at /opt/GSM/osmo-operator
+# by that repository's Dockerfile and update.sh. OSMO_OPERATOR_ROOT: another tree.
 GTK_REPO = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-
-
-def _depot(nom, var):
-    """A neighbour repository: $VAR, else next to this one, else $GSM_ROOT/<nom>."""
-    v = os.environ.get(var)
-    if v:
-        return v
-    voisin = os.path.join(os.path.dirname(GTK_REPO), nom)
-    return voisin if os.path.isdir(voisin) else os.path.join(os.environ.get("GSM_ROOT", "/opt/GSM"), nom)
-
-
-REPO = _depot("osmo-operator", "OSMO_OPERATOR_ROOT")
-OPERATOR = _depot("operator", "OPERATOR_ROOT")
-NO_RF = _depot("interface", "INTERFACE_ROOT")   # [2026-12-06] the bridge (pont/) is in interface
-SCRIPTS = os.path.join(_depot("qosmo", "QOSMO_ROOT"), "scripts")   # [2026-12-06] magnetite-c139.sh went to qosmo
-ADDITION = _depot("addition", "ADDITION_ROOT")
+REPO = os.environ.get("OSMO_OPERATOR_ROOT") or os.path.join(os.environ.get("GSM_ROOT", "/opt/GSM"), "osmo-operator")
 INSTALL_SH = os.path.join(REPO, "install.sh")
 # the Mobile tab: a firmware alone in an instance (4 by default, as banc-rssi), and Magnetite
 FW_SEUL = os.path.join(REPO, "tools", "osmo-firmware-seul.sh")
@@ -185,7 +169,7 @@ FW_MODELES = {"magnetite": "FreeCalypso Magnetite (vrai firmware TI du Motorola 
               "compal_e99": "Motorola C155", "gta0x": "Openmoko GTA01/GTA02", "pirelli_dpl10": "Pirelli DP-L10",
               "se_j100": "Sony Ericsson J100i", "fcdev3b": "FreeCalypso FCDEV3B", "gtm900b": "Huawei GTM900-B",
               "mt62xx": "MediaTek MT62xx"}
-MG_SH = os.path.join(SCRIPTS, "magnetite-c139.sh")
+MG_SH = os.path.join(REPO, "scripts", "magnetite-c139.sh")
 MG_IMG = os.path.join(GSM_ROOT, "firmware", "magnetite", "c139-flash.img")
 MG_PID = "/dev/shm/magnetite/qemu.pid"
 # its OWN screen and keypad: the defaults of magnetite-c139.sh (/dev/shm/calypso_lcd,
@@ -889,8 +873,8 @@ def _pages_wiki():
         noms = sorted(f for f in os.listdir(WIKI) if f.endswith(".md"))
         noms.sort(key=lambda f: f != "Home.md")
         p += [(f[:-3].replace("-", " "), os.path.join(WIKI, f)) for f in noms]
-    for f in ("README.md", "LAUNCH.md", "MAILBOX.md", "proof_toa_23.md"):
-        p.append(("c54x_exe : " + f[:-3], os.path.join(C54X, f)))
+    for f in ("README.md", "LAUNCH.md", "MAILBOX.md", "preuves/proof_toa_23.md"):
+        p.append(("c54x_exe : " + os.path.basename(f)[:-3], os.path.join(C54X, f)))
     d = os.path.join(C54X, "docs")
     if os.path.isdir(d):
         p += [("c54x_exe : " + f[:-3], os.path.join(d, f)) for f in sorted(os.listdir(d)) if f.endswith(".md")]
@@ -971,8 +955,8 @@ def _tests():
     T = [
         ("DSP et emulation", "Rejeu DSP : acquisition FB/SB deterministe", ["./c54x_exe", "--rejouer", "--trames", "4000"], C54X, False, ""),
         ("DSP et emulation", "ROM du DSP (verif_rom.sh)", ["bash", "verif_rom.sh"], C54X, False, ""),
-        ("DSP et emulation", "TOA 23 : preuve reproduite (repro_toa.sh)", ["bash", "repro_toa.sh"], C54X, False, "long"),
-        ("DSP et emulation", "TCH/H du pont contre osmo-bts (pont.tests_tchh)", ["python3", "-m", "pont.tests_tchh"], NO_RF, False, ""),
+        ("DSP et emulation", "TOA 23 : preuve reproduite (repro_toa.sh)", ["bash", "preuves/repro_toa.sh"], C54X, False, "long"),
+        ("DSP et emulation", "TCH/H du pont contre osmo-bts (pont.tests_tchh)", ["python3", "-m", "pont.tests_tchh"], REPO, False, ""),
     ]
     bm = os.path.join(TESTS_DIR, "banc-max.sh")
     if os.path.exists(bm):
@@ -998,18 +982,18 @@ def _tests():
         for f in sorted(os.listdir(py)):
             if f.startswith("test_") and f.endswith(".py"):
                 T.append(("pytest (pile vivante)", "pytest %s" % f[:-3], ["/usr/bin/python3", "-m", "pytest", "-v", f], py, True, "banc"))
-    if os.path.exists(os.path.join(OPERATOR, "scripts", "ttcn.sh")):
+    if os.path.exists(os.path.join(REPO, "scripts", "ttcn.sh")):
         tt = ["bash", "scripts/ttcn.sh"]
         T += [
-            ("TTCN-3 (osmo-ttcn3-hacks + TITAN)", "TTCN : installer eclipse-titan", tt + ["titan"], OPERATOR, True, "long"),
-            ("TTCN-3 (osmo-ttcn3-hacks + TITAN)", "TTCN : sources des suites", tt + ["sources"], OPERATOR, True, "long"),
-            ("TTCN-3 (osmo-ttcn3-hacks + TITAN)", "TTCN : compiler les suites", tt + ["build"], OPERATOR, True, "long"),
+            ("TTCN-3 (osmo-ttcn3-hacks + TITAN)", "TTCN : installer eclipse-titan", tt + ["titan"], REPO, True, "long"),
+            ("TTCN-3 (osmo-ttcn3-hacks + TITAN)", "TTCN : sources des suites", tt + ["sources"], REPO, True, "long"),
+            ("TTCN-3 (osmo-ttcn3-hacks + TITAN)", "TTCN : compiler les suites", tt + ["build"], REPO, True, "long"),
         ]
         for suite in os.environ.get("TTCN_SUITES", "hlr stp mgw sip").split():
             T.append(("TTCN-3 (osmo-ttcn3-hacks + TITAN)", "TTCN : suite %s contre les binaires du banc" % suite,
-                      tt + ["run", suite], OPERATOR, True, "arret"))
+                      tt + ["run", suite], REPO, True, "arret"))
         T.append(("TTCN-3 (osmo-ttcn3-hacks + TITAN)", "TTCN : toutes les suites + zip", ["bash", "-c",
-                  "bash scripts/ttcn.sh run && bash scripts/ttcn.sh pack"], OPERATOR, True, "arret"))
+                  "bash scripts/ttcn.sh run && bash scripts/ttcn.sh pack"], REPO, True, "arret"))
     if os.path.exists(os.path.join(REPO, "tools", "dsp-dump-test.sh")):
         T.append(("DSP : la ROM lue dans l'emulation", "Dump complet du DSP (compal_dsp_dump) compare a la vraie ROM, ~4 min",
                   ["bash", "tools/dsp-dump-test.sh"], REPO, True, ""))
@@ -1025,7 +1009,7 @@ def _tests():
         ("Depot : verifications", "Diagnostic STP de l'operateur (diag-stp-operator.sh)", ["bash", "checks/diag-stp-operator.sh"], REPO, True, "banc"),
         ("Depot : verifications", "Dump de toutes les VTY (vty-debug-dump.sh)", ["bash", "checks/vty-debug-dump.sh"], REPO, True, "banc"),
         ("Depot : verifications", "Console SS7 : toutes les commandes (test-console.sh)", ["bash", "navigation/test-console.sh"], REPO, True, "banc"),
-        ("Depot : verifications", "Etat CS7 (scripts/check.sh)", ["bash", "scripts/check.sh"], OPERATOR, True, "banc"),
+        ("Depot : verifications", "Etat CS7 (scripts/check.sh)", ["bash", "scripts/check.sh"], REPO, True, "banc"),
     ]
 
     def present(t):
@@ -1563,8 +1547,7 @@ def infos_texte():
         s.append("commande : " + _cmd(["bash", os.path.join(REPO, "tools", "start-config.sh"), "--print", sc]))
 
     titre("VERSIONS")
-    for d in (REPO, GTK_REPO, OPERATOR, NO_RF, SCRIPTS, C54X, os.path.join(GSM_ROOT, "qosmo"),
-              os.path.join(GSM_ROOT, "osmocom-bb")):
+    for d in (REPO, C54X, os.path.join(GSM_ROOT, "qosmo"), os.path.join(GSM_ROOT, "osmocom-bb")):
         if os.path.isdir(os.path.join(d, ".git")):
             # a tree owned by another account (root's, read as osmocom) is still READ: without this
             # git answers "detected dubious ownership" instead of the version
@@ -3051,7 +3034,7 @@ class Fenetre(Gtk.Window):
             self.fw_lister()
             self.fw_note.set_text("Magnetite installe : il est dans la liste des telephones." if os.path.isfile(MG_IMG) else
                                   "Installation non aboutie : l image %s n existe pas (sortie : page Journaux, « Fenetre »)." % MG_IMG)
-        self._mo_commande(["--magnetite"], script=os.path.join(ADDITION, "addition.sh"), apres=apres)
+        self._mo_commande(["--magnetite"], script=os.path.join(REPO, "addition.sh"), apres=apres)
 
     # ══ MOBILE: the phones and their firmwares - ONE launcher, one phone shown ══
     # [2026-12-04] The tabs « Firmware » and « Mobile » are one. ONE launcher: the phone model
@@ -5750,18 +5733,12 @@ class Fenetre(Gtk.Window):
             cr.fill()
 
 
-def _role(texte):
-    """The yellow role line at start, like the bench's other commands (stderr; colour on a tty)."""
-    sys.stderr.write(("\033[1;33m%s\033[0m\n" if sys.stderr.isatty() else "%s\n") % texte)
-
-
 def main():
     ap = argparse.ArgumentParser(description="constellation : le banc (demarrage, air I/Q, coeur, mobile L23, installation)")
     ap.add_argument("--demo", action="store_true", help="rafales aleatoires, sans la chaine")
     ap.add_argument("--onglet", help="page ouverte, par son identifiant (Air, Core, L23, Journaux, Kconfig, Tests, Trames, FFT, Puces, Mobile, Reseau, "
                     "Telephones, Trunk SIP, Notebooks, Wiki, Infos, Installation, Etat, Network Monitor) ou par le nom affiche")
     a = ap.parse_args()
-    _role("osmo-gtk : la fenêtre du banc - l'air, le réseau, les mobiles, l'installation")
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     GLib.set_prgname("osmo-ms-pont.py")
     f = Fenetre(a.demo)
