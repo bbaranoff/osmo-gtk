@@ -13,3 +13,6 @@ override_dh_auto_clean override_dh_auto_build override_dh_auto_test:
 override_dh_auto_install:
 	install -d $(DEST)
 	tar --exclude=./debian --exclude=./dist --exclude=./.git --exclude=./.github --exclude=./.gitignore -cf - . | tar -C $(DEST) -xf -
+	# [2026-12-11] the menu entry and its icon (osmo-gtk.desktop: Icon=osmo-gtk)
+	install -D -m644 data/desktop/osmo-gtk.desktop debian/osmo-gtk/usr/share/applications/osmo-gtk.desktop
+	install -D -m644 data/osmo-gtk.svg debian/osmo-gtk/usr/share/icons/hicolor/scalable/apps/osmo-gtk.svg

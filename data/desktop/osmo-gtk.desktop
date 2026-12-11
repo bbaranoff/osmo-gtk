@@ -1,0 +1,61 @@
+# osmo-gtk.desktop - Constellation (tools/osmo-ms-pont.py, also "constellation",
+# "iq-visual", "osmo-gtk"): the bench in one GTK window - full start, air
+# (constellation, eye, I/Q, TDMA grid), core network, mobile L23, Kconfig menu,
+# tests, notebooks, wiki, infos, installation. Pinned in the dock.
+# Right-click: open the window on a given page (--onglet takes the identifier of the
+# page; the names below are those the window shows).
+[Desktop Entry]
+Type=Application
+Name=osmo-gtk : Constellation
+Name[fr]=osmo-gtk : Constellation
+GenericName=Visuel I/Q du banc
+Comment=Le banc en une fenetre : demarrage, air I/Q, coeur, mobile L23, Kconfig, tests, notebooks, wiki
+Comment[fr]=Le banc en une fenetre : demarrage, air I/Q, coeur, mobile L23, Kconfig, tests, notebooks, wiki
+Exec=osmo-gtk
+Icon=osmo-gtk
+Terminal=false
+StartupWMClass=osmo-ms-pont.py
+Categories=System;Network;
+Keywords=constellation;iq;gmsk;dsp;calypso;kconfig;menuconfig;tests;notebook;wiki;l23;mobile;core;
+
+Actions=Journaux;Kconfig;Tests;Mobile;Reseau;Telephones;Notebooks;Wiki;Infos;Installation;
+
+[Desktop Action Journaux]
+Name=Journaux (dsp, qemu, osmocon, mailbox, Osmocom)
+Exec=osmo-gtk --onglet Journaux
+
+[Desktop Action Kconfig]
+Name=Configuration (Kconfig : menu de demarrage et de build)
+Exec=osmo-gtk --onglet Kconfig
+
+[Desktop Action Tests]
+Name=Tests
+Exec=osmo-gtk --onglet Tests
+
+[Desktop Action Mobile]
+Name=Telephones emules (un de plus, un firmware seul, Magnetite)
+Exec=osmo-gtk --onglet Mobile
+
+[Desktop Action Reseau]
+Name=WAN et LoRa (tunnel WireGuard, voix par LoRa)
+Exec=osmo-gtk --onglet Reseau
+
+[Desktop Action Telephones]
+Name=Invitations et comptes (vrais telephones : QR code, proxy, Bluetooth)
+Exec=osmo-gtk --onglet Telephones
+
+[Desktop Action Notebooks]
+Name=Notebooks
+Exec=osmo-gtk --onglet Notebooks
+
+[Desktop Action Wiki]
+Name=Wiki
+Exec=osmo-gtk --onglet Wiki
+
+[Desktop Action Infos]
+Name=Machine et services (isolation, ports)
+Exec=osmo-gtk --onglet Infos
+
+[Desktop Action Installation]
+Name=Installation (operator-full)
+Exec=osmo-gtk --onglet Installation

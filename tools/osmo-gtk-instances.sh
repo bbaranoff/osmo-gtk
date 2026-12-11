@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# osmo-gtk-instances.sh - the phones added to the PPA bench, for osmo-gtk (tab Mobile, L23).
+#
+# [2026-12-11] The fleet module (osmo-ms-ajouter.sh, osmo-firmware-seul.sh) runs each phone through
+# /opt/GSM/c54x_exe/run.sh, which the PPA does not install. The PPA bench adds a phone with
+# « interface instance N dspcon|qosmocon|mobile|CMD » (N = 2..6: its /dev/shm/calypsoN, its BSP
+# port, its L1CTL socket /tmp/osmocom_l2_N, its VTY 4247+100*(N-1), its IMSI). This script keeps
+# the verbs of those two scripts, so the window calls it the same way, and runs every program of
+# an instance in a window of the tmux session « osmo-instances » (msN-dsp, msN-arm, msN-l23), its
+# output in /tmp/osmo-all/msN-*.log.
+#
+#   lancer N APP [L1] [VOC] [MODELE/FICHIER]   DSP + ARM (+ APP: mobile, ccch_scan..., aucun)
+#   changer N APP|aucune [VOC]                  only the layer 2/3 of instance N
+#   arreter N | retirer N | retirer tous       stops instance N (or all of them)
+#   ajouter [--sans-ecran] [--firmware M/F]    the first free instance, with a mobile
+#   l1 N | l23 N                                state: qemu|arret ; the program of layer 2/3|aucune
+#   start MODELE FICHIER  (OSMO_FW_INSTANCE=N)  a firmware alone, no layer 2/3
+#   stop | status         (OSMO_FW_INSTANCE=N)
+#   liste                                       the firmwares of $GSM_ROOT/firmware (board/, magnetite/)
+set -u
+S=osmo-instances
+LOGS="${OSMO_ALL_DIR:-/tmp/osmo-all}"
+GSM_ROOT="${GSM_ROOT:-/opt/GSM}"
+BOARDS="$GSM_ROOT/firmware/board"
+MAGNETITE="$GSM_ROOT/firmware/magnetite"
+MIN=2 MAX=6
+
+dire()  { printf '[instances] %s\n' "$*"; }
+rater() { printf '[instances] %s\n' "$*" >&2; exit 1; }
+num()   { case "${1:-}" in [2-6]) ;; *) rater "instance $1 : de $MIN a $MAX (1 est le banc : osmo-all)" ;; esac; }
+
+fenetres() { tmux list-windows -t "$S" -F '#{window_name} #{pane_dead} #{pane_current_command}' 2>/dev/null; }
+vivante()  { fenetres | awk -v w="$1" '$1==w && $2==0 {f=1} END {exit !f}'; }
+tuer()     { tmux kill-window -t "$S:$1" 2>/dev/null; true; }
+
+# one program of instance N in its window: interface instance N ARGS, its output to a log
+fenetre() {
+    local w="$1"; shift
+    mkdir -p "$LOGS"
+    local cmd; cmd="interface instance $(printf '%q ' "$@") 2>&1 | tee $(printf '%q' "$LOGS/$w.log")"
+    tuer "$w"
+    if tmux has-session -t "$S" 2>/dev/null; then tmux new-window -d -t "$S" -n "$w" "$cmd"
+    else tmux new-session -d -s "$S" -n "$w" "$cmd"; fi
+    tmux set-option -t "$S" remain-on-exit on >/dev/null 2>&1
+}
+
+# the arguments of qosmocon for a firmware MODELE/FICHIER (none: the bench's layer1)
+args_arm() {
+    local mf="${1:-}" m f
+    [ -n "$mf" ] || return 0
+    m="${mf%%/*}" f="${mf#*/}"
+    if [ "$m" = magnetite ]; then
+        local src="$MAGNETITE/$f" img="/dev/shm/calypso$N/flash.img"
+        [ -f "$src" ] || rater "image flash absente : $src"
+        mkdir -p "/dev/shm/calypso$N" && cp "$src" "$img"   # the firmware writes its flash: a copy
+        printf '%s\n' -n -- -cpu ti925t -drive "if=pflash,file=$img,format=raw"
+        return 0
+    fi
+    local p="$BOARDS/$m/$f"
+    [ -f "$p" ] || rater "firmware absent : $p"
+    case "$p" in *.elf) [ -f "${p%.elf}.bin" ] && p="${p%.elf}.bin" ;; esac
+    printf '%s\n' -m romload -i 100 "$p"
+}
+
+demarrer() {   # N APP MODELE/FICHIER
+    N="$1"; local app="$2" mf="${3:-}" a=()
+    command -v interface >/dev/null || rater "interface absent (paquet osmo-banc-interface)"
+    interface status >/dev/null 2>&1 || dire "interface ne tourne pas : sudo interface (ou « Demarrer le banc »)"
+    local out; out="$(args_arm "$mf")" || exit 1
+    [ -n "$out" ] && mapfile -t a <<< "$out"
+    case "$mf" in magnetite/*) ;; *) fenetre "ms$N-dsp" "$N" dspcon; sleep 2 ;; esac
+    fenetre "ms$N-arm" "$N" qosmocon "${a[@]}"
+    [ -n "$mf" ] && echo "$mf" | tr / ' ' > "/dev/shm/calypso$N/firmware" 2>/dev/null
+    case "$app" in aucun|aucune|"") ;; *) sleep 3; fenetre "ms$N-l23" "$N" "$app" ;; esac
+    dire "instance $N : ${mf:-layer1 du banc}${app:+, $app} (tmux attach -t $S ; journaux $LOGS/ms$N-*.log)"
+}
+
+arreter() {
+    local n="$1"
+    for w in l23 arm dsp; do tuer "ms$n-$w"; done
+    dire "instance $n arretee"
+}
+
+v="${1:-}"; shift || true
+case "$v" in
+    lancer)  num "${1:-}"; arreter "$1" >/dev/null; demarrer "$1" "${2:-mobile}" "${5:-}" ;;
+    changer) num "${1:-}"; N="$1"; tuer "ms$N-l23"
+             case "${2:-aucune}" in aucun|aucune) dire "instance $N : plus de couche 2/3" ;;
+                 *) fenetre "ms$N-l23" "$N" "$2"; dire "instance $N : $2" ;; esac ;;
+    arreter) num "${1:-}"; arreter "$1" ;;
+    retirer) if [ "${1:-}" = tous ]; then tmux kill-session -t "$S" 2>/dev/null; dire "toutes les instances arretees"
+             else num "${1:-}"; arreter "$1"; fi ;;
+    ajouter) mf=""; while [ $# -gt 0 ]; do case "$1" in --firmware) mf="${2:-}"; shift ;; esac; shift; done
+             for n in $(seq $MIN $MAX); do
+                 vivante "ms$n-arm" || ss -lxH 2>/dev/null | grep -qw -- "/tmp/osmocom_l2_$n" || { demarrer "$n" mobile "$mf"; exit 0; }
+             done
+             rater "les instances $MIN a $MAX sont prises" ;;
+    # the state from the sockets (as interface instance N does): readable without root, whoever started it
+    l1)      num "${1:-}"; ss -lxH 2>/dev/null | grep -qw -- "/tmp/osmocom_l2_$1" && echo qemu || echo arret ;;
+    l23)     num "${1:-}"; if ss -ltnH 2>/dev/null | grep -q "127.0.0.1:$((4247 + 100 * ($1 - 1))) "; then echo mobile
+             else fenetres | awk -v w="ms$1-l23" '$1==w && $2==0 {print $3; f=1} END {if (!f) print "aucune"}'; fi ;;
+    start)   N="${OSMO_FW_INSTANCE:-4}"; num "$N"; [ -n "${1:-}" ] && [ -n "${2:-}" ] || rater "usage : start MODELE FICHIER"
+             arreter "$N" >/dev/null; demarrer "$N" aucun "$1/$2" ;;
+    stop)    N="${OSMO_FW_INSTANCE:-4}"; num "$N"; arreter "$N" ;;
+    status)  N="${OSMO_FW_INSTANCE:-4}"; num "$N"; interface instance "$N"; fenetres | grep "^ms$N-" || true ;;
+    liste)   # model, program, variant, path, launchable, note (the columns of osmo-firmware-seul.sh liste)
+             for p in "$BOARDS"/*/*.highram.elf; do [ -f "$p" ] || continue
+                 m="$(basename "$(dirname "$p")")"; a="$(basename "$p" .highram.elf)"
+                 printf '%s\t%s\thighram\t%s\toui\t\n' "$m" "$a" "$p"; done
+             for p in "$MAGNETITE"/*.img; do [ -f "$p" ] || continue
+                 printf 'magnetite\tmagnetite\tflash\t%s\toui\tFreeCalypso TI (C139)\n' "$p"; done ;;
+    *) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

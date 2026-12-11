@@ -144,8 +144,15 @@ ic_gtk = importlib.util.module_from_spec(_ic)
 _ic.loader.exec_module(ic_gtk)       # tools/IC-gtk.py: the chips of the phone (page "Puces")
 
 GSM_ROOT = os.environ.get("GSM_ROOT", "/opt/GSM")
+# [2026-12-11] THE PPA BENCH. c54x_exe/run.sh is gone (the c54x-exe package installs c54x_exe,
+# dspcon and the ROM only): the bench is osmo-all (interface, osmocom, dspcon, qosmocon, mobile),
+# its logs in /tmp/osmo-all, the bridge's pid and logs in /tmp/interface. RUN_SH is only used when
+# a tree still has it (the osmo-operator branch is the bench from before).
 RUN_SH = os.environ.get("RUN_SH", os.path.join(GSM_ROOT, "c54x_exe", "run.sh"))
 RUNDIR = os.environ.get("RUNDIR", "/tmp/c54x-pont")
+OSMO_ALL_DIR = os.environ.get("OSMO_ALL_DIR", "/tmp/osmo-all")       # osmo-all: dspcon/qosmocon/mobile.log
+INTERFACE_DIR = os.environ.get("INTERFACE_DIR", "/tmp/interface")    # interface: pont/radio/voix .pid/.log
+C54X_ROOT = os.environ.get("C54X_ROOT", os.path.join(GSM_ROOT, "c54x_exe"))
 PORT = int(os.environ.get("OSMO_MS_PONT_PORT", "6790"))
 ETAPES = ("dsp", "qemu", "osmocon", "mobile", "pont")
 # [2026-12-06] This window is the osmo-gtk repository (GTK_REPO: its tools/ and data/ skins);
@@ -156,15 +163,28 @@ GTK_REPO = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
 
 def _depot(nom, var):
-    """A neighbour repository: $VAR, else next to this one, else $GSM_ROOT/<nom>."""
+    """A repository of the bench: $VAR, else $GSM_ROOT/<nom> (where the PPA packages install it),
+    else a clone next to this one ([2026-12-11] the installed tree first: next to a development
+    clone of osmo-gtk lie old trees, the osmo-operator monorepo above all)."""
     v = os.environ.get(var)
     if v:
         return v
+    installe = os.path.join(os.environ.get("GSM_ROOT", "/opt/GSM"), nom)
     voisin = os.path.join(os.path.dirname(GTK_REPO), nom)
-    return voisin if os.path.isdir(voisin) else os.path.join(os.environ.get("GSM_ROOT", "/opt/GSM"), nom)
+    return installe if os.path.isdir(installe) or not os.path.isdir(voisin) else voisin
 
 
-REPO = _depot("osmo-operator", "OSMO_OPERATOR_ROOT")
+# osmo-operator, the monorepo from before the PPA: only $OSMO_OPERATOR_ROOT or /opt/GSM/osmo-operator,
+# never a neighbour clone. Usually absent: every use goes through arbre()/outil() or tests it.
+REPO = os.environ.get("OSMO_OPERATOR_ROOT") or os.path.join(GSM_ROOT, "osmo-operator")
+
+
+def cwd_sur(d=None):
+    """A working directory that exists: d, else $GSM_ROOT, else /."""
+    for c in (d, GSM_ROOT, "/"):
+        if c and os.path.isdir(c):
+            return c
+    return "/"
 
 
 # [2026-12-10] THE MIGRATION TO THE PPA. osmo-operator is being split into packages
@@ -209,11 +229,82 @@ LAUNCH_SH = outil("launch.sh", "scheduler")
 START_SH = outil("start.sh", "scheduler")
 # the Mobile tab: a firmware alone in an instance (4 by default, as banc-rssi), and Magnetite
 FW_SEUL = outil("tools/osmo-firmware-seul.sh", "fleet")
+# [2026-12-11] the fleet scripts run their phones through run.sh: on the PPA bench, the same verbs
+# by tools/osmo-gtk-instances.sh (interface instance N, in the tmux session osmo-instances)
+INSTANCES_SH = os.path.join(GTK_REPO, "tools", "osmo-gtk-instances.sh")
+if not os.path.exists(RUN_SH):
+    FW_SEUL = INSTANCES_SH
 A5_SH = outil("tools/osmo-chiffrement.sh", "ciphering")
 FW_INSTANCE = 4
 MS_AJOUTER = outil("tools/osmo-ms-ajouter.sh", "fleet")   # tab "Mobile": one more phone on the air
+if not os.path.exists(RUN_SH):
+    MS_AJOUTER = INSTANCES_SH
 WG_SH = outil("tools/osmo-wg.sh", "wireguard")                # tab "Reseau": the WAN tunnel
 BANC_ARGS = outil("tools/osmo-banc-args.sh", "wan")     # ... and the WAN / LoRa start options of the bench
+
+# [2026-12-11] The mobile alone on the PPA bench ($0: the log directory of osmo-all).
+MOBILE_PPA = r'''c="${MOBILE_CFG:-$HOME/.osmocom/bb/mobile.cfg}"; mkdir -p "$0"
+if pgrep -x mobile >/dev/null; then echo "un mobile tourne deja (pid $(pgrep -x mobile | head -1))"; exit 0; fi
+if tmux has-session -t osmo-all 2>/dev/null; then
+    tmux new-window -d -t osmo-all -n mobile "mobile -c '$c' 2>&1 | tee '$0/mobile.log'"
+else
+    setsid mobile -c "$c" >"$0/mobile.log" 2>&1 </dev/null &
+fi
+echo "mobile -c $c lance : telnet 127.0.0.1 4247, journal $0/mobile.log"'''
+
+
+# [2026-12-11] THE START OPTIONS OF THE PPA BENCH. osmo-all takes them on its command line
+# (--rom-ti|--rom-free|--no-rom, ccch_scan, pbx, grgsm); /etc/default/osmo-banc is read by nothing
+# there (osmo-banc.service is a unit of the bench from before). This window keeps the line in
+# ~/.config/osmo-gtk/osmo-all and passes it to « Demarrer le banc ». The settings popover writes it
+# word by word (banc_args: the same verbs as osmo-banc-args.sh, so the widgets do not change).
+PROFIL_PPA = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "osmo-gtk", "osmo-all")
+PPA_ROM = {"rom": "--rom-ti", "libre": "--rom-free", "aucune": "--no-rom"}
+
+
+def profil_ppa():
+    """The words of the next osmo-all start (default: pbx when it is installed)."""
+    try:
+        with open(PROFIL_PPA) as f:
+            return shlex.split(f.read())
+    except (OSError, ValueError):
+        return ["pbx"] if shutil.which("pbx") else []
+
+
+def _profil_ppa_ecrire(mots):
+    os.makedirs(os.path.dirname(PROFIL_PPA), exist_ok=True)
+    with open(PROFIL_PPA, "w") as f:
+        f.write(" ".join(shlex.quote(m) for m in mots) + "\n")
+
+
+def banc_args(args):
+    """osmo-banc-args.sh for the PPA bench: lire, profil, vocodeur rom|libre|aucune,
+    telephone osmocom|ccch_scan, ecrire MOTS, reset. Returns its text."""
+    mots = profil_ppa()
+    v = args[0] if args else "lire"
+    rom_de = {b: a for a, b in PPA_ROM.items()}
+    rom_de["--rom-libre"] = "libre"
+    if v == "lire":
+        voc = next((rom_de[m] for m in mots if m in rom_de), "rom")
+        return "ms=%s voc=%s asm=non" % ("ccch_scan" if "ccch_scan" in mots else "osmocom", voc)
+    if v == "profil":
+        return " ".join(shlex.quote(m) for m in mots)
+    if v == "vocodeur" and len(args) > 1 and args[1] in PPA_ROM:
+        mots = [m for m in mots if m not in rom_de]
+        if args[1] != "rom":
+            mots.insert(0, PPA_ROM[args[1]])
+    elif v == "telephone" and len(args) > 1:
+        mots = [m for m in mots if m not in ("ccch_scan", "mobile")]
+        if args[1] == "ccch_scan":
+            mots.append("ccch_scan")
+    elif v == "ecrire":
+        mots = list(args[1:])
+    elif v == "reset":
+        mots = ["pbx"] if shutil.which("pbx") else []
+    else:
+        return "banc_args : %s ignore sur le banc du PPA\n" % " ".join(args)
+    _profil_ppa_ecrire(mots)
+    return "osmo-all %s\n" % " ".join(shlex.quote(m) for m in mots)
 C123_GTK = os.path.join(GTK_REPO, "tools", "osmo-c123-gtk.py")
 # display names of the osmocom-bb boards (the LIST of boards is read from the disk; a board
 # missing here is shown under its directory name)
@@ -335,11 +426,18 @@ def recevoir(bits, snr_db, rng):
 
 
 # ── the chain ────────────────────────────────────────────────────────────────
-def pid_de(n):
-    """Pid of step n if it lives. The chain runs as ROOT and this window as the
-    desktop user: kill(pid, 0) then fails with EPERM, which means "it exists"."""
+# [2026-12-11] The steps of the PPA bench: a pid file of interface for the bridge, else the
+# process name (osmo-all writes no pid file; dspcon starts c54x_exe, qosmocon starts QEMU).
+ETAPE_PIDS = {"pont": (os.path.join(INTERFACE_DIR, "pont.pid"),)}
+ETAPE_NOMS = {"dsp": ("c54x_exe",), "qemu": ("qemu-system-arm",), "osmocon": ("qosmocon", "osmocon"),
+              "mobile": ("mobile", "ccch_scan")}
+
+
+def _pid_vivant(fichier):
+    """The pid of a pid file if it lives. The bench runs as ROOT and this window as the desktop
+    user: kill(pid, 0) then fails with EPERM, which means "it exists"."""
     try:
-        with open(os.path.join(RUNDIR, n + ".pid")) as f:
+        with open(fichier) as f:
             p = int(f.read().strip())
     except (OSError, ValueError):
         return None
@@ -350,6 +448,62 @@ def pid_de(n):
     except OSError:
         return None
     return p
+
+
+def pid_de(n, instance=1):
+    """Pid of step n (dsp, qemu, osmocon, mobile, pont) if it lives: the pid files of interface
+    (and of the old RUNDIR when a bench from before wrote them), else the process name."""
+    fichiers = list(ETAPE_PIDS.get(n, ())) if instance == 1 else []
+    fichiers.append(os.path.join(RUNDIR if instance == 1 else "/tmp/c54x-pont%d" % instance, n + ".pid"))
+    for f in fichiers:
+        p = _pid_vivant(f)
+        if p:
+            return p
+    if instance != 1:
+        return None
+    for nom in ETAPE_NOMS.get(n, ()):
+        p = pid_proc_pid(nom)
+        if p:
+            return p
+    return None
+
+
+def _unix_ecoute(chemin):
+    """A unix socket listens on that path (/proc/net/unix, readable by everyone)."""
+    try:
+        with open("/proc/net/unix") as f:
+            return any(l.rstrip().endswith(" " + chemin) and l.split()[3] == "00010000" for l in f)
+    except (OSError, IndexError):
+        return False
+
+
+def _tcp_ecoute(port):
+    """127.0.0.1:port (or any address) listens (/proc/net/tcp, state 0A)."""
+    try:
+        with open("/proc/net/tcp") as f:
+            return any(l.split()[1].endswith(":%04X" % port) and l.split()[3] == "0A" for l in f.readlines()[1:])
+    except (OSError, IndexError):
+        return False
+
+
+def instance_vivante(n):
+    """[2026-12-11] Instance n >= 2 of the PPA bench (interface instance N, in its own mount namespace,
+    as root): its DSP socket or its L1CTL socket listens."""
+    return _unix_ecoute("/tmp/calypso_dsp%d.sock" % n) or _unix_ecoute("/tmp/osmocom_l2_%d" % n)
+
+
+def journal_etape(n):
+    """The log of step n on the PPA bench (osmo-all, interface), else the old RUNDIR one."""
+    cands = {"dsp": [os.path.join(OSMO_ALL_DIR, "dspcon.log")],
+             "qemu": [os.path.join(OSMO_ALL_DIR, "qosmocon.log"), "/tmp/calypso/logs/qemu.log"],
+             "osmocon": [os.path.join(OSMO_ALL_DIR, "qosmocon.log"), "/tmp/calypso/logs/osmocon.log"],
+             "mobile": [os.path.join(OSMO_ALL_DIR, "mobile.log"), "/tmp/calypso/logs/mobile.log"],
+             "pont": [os.path.join(INTERFACE_DIR, "pont.log")]}.get(n, [])
+    cands.append(os.path.join(RUNDIR, n + ".log"))
+    for c in cands:
+        if os.path.exists(c):
+            return c
+    return cands[0]
 
 
 def snr_du_banc():
@@ -600,7 +754,10 @@ def executer(racine, argv, env, cwd, ligne, fin, root=False, stdin=False):
 
 
 def port_mobile():
-    cfg = os.environ.get("MOBILE_CFG", os.path.join(os.path.dirname(RUN_SH), "mobile_pont.cfg"))
+    # [2026-12-11] osmo-all starts mobile -c ~/.osmocom/bb/mobile.cfg (root's); run.sh had its own
+    cfg = os.environ.get("MOBILE_CFG") or next(
+        (c for c in (os.path.join(os.path.dirname(RUN_SH), "mobile_pont.cfg"), "/root/.osmocom/bb/mobile.cfg",
+                     os.path.expanduser("~/.osmocom/bb/mobile.cfg")) if os.access(c, os.R_OK)), "")
     try:
         with open(cfg) as f:
             for l in f:
@@ -619,30 +776,46 @@ def port_mobile():
 _PROCS = {"noms": set(), "parti": False}
 
 
+def _scan_procs():
+    pids = {}
+    try:
+        ds = os.listdir("/proc")
+    except OSError:
+        ds = []
+    for d in ds:
+        if d.isdigit():
+            try:
+                with open("/proc/%s/comm" % d) as f:
+                    pids.setdefault(f.read().strip(), int(d))
+            except OSError:
+                pass
+    _PROCS["pids"] = pids
+    _PROCS["noms"] = set(pids)
+
+
 def _veilleur_procs():
     while True:
-        noms = set()
-        try:
-            ds = os.listdir("/proc")
-        except OSError:
-            ds = []
-        for d in ds:
-            if d.isdigit():
-                try:
-                    with open("/proc/%s/comm" % d) as f:
-                        noms.add(f.read().strip())
-                except OSError:
-                    pass
-        _PROCS["noms"] = noms
+        _scan_procs()
         time.sleep(2)
+
+
+def _procs_partis():
+    if not _PROCS["parti"]:
+        _PROCS["parti"] = True
+        _scan_procs()      # the first answer is right, not "nothing runs" for 2 s
+        threading.Thread(target=_veilleur_procs, daemon=True).start()
 
 
 def pid_proc(nom):
     """True when a process of that name (comm, 15 characters) lives."""
-    if not _PROCS["parti"]:
-        _PROCS["parti"] = True
-        threading.Thread(target=_veilleur_procs, daemon=True).start()
+    _procs_partis()
     return nom[:15] in _PROCS["noms"]
+
+
+def pid_proc_pid(nom):
+    """The (lowest) pid of a process of that name, else None."""
+    _procs_partis()
+    return _PROCS.get("pids", {}).get(nom[:15])
 
 
 def vty(port, commandes, delai=3.0):
@@ -917,7 +1090,7 @@ class _JournalDefilant:
         self.m.bas()
 
 
-C54X = os.path.dirname(RUN_SH)
+C54X = C54X_ROOT      # [2026-12-11] the c54x_exe tree (its docs, tests), with or without run.sh
 # [2026-12-10] THE WIKI FOLLOWS THE MIGRATION: osmo-operator's wiki/ went to the modules (doc, scheduler,
 # magnetite, wan, ism, sim, lora-link, security...). Every installed module adds its wiki/ (its .md
 # pages and its notebooks) and the core its README; osmo-operator's wiki only while it is there.
@@ -955,9 +1128,17 @@ def _pages_wiki():
 PAGES_WIKI = _pages_wiki()
 
 
+# [2026-12-11] THE KCONFIG TREES ARE IN THE build MODULE (Kconfig, kconfig/, kconfig/start/,
+# tools/kconfig = kconfiglib); osmo-operator only while it is the one that has them. start-config.sh
+# and osmo-db.py are operator-tools (operator-tool-start-config, operator-tool-osmo-db).
+KC_REPO = arbre("kconfig/start/Kconfig", "build") or REPO
+START_CONFIG_SH = outil("tools/start-config.sh", "operator-tools")
+OSMO_DB = outil("tools/osmo-db.py", "operator-tools")
+
+
 def _start_config():
     try:
-        return subprocess.run(["bash", os.path.join(REPO, "tools", "start-config.sh"), "--path"], capture_output=True,
+        return subprocess.run(["bash", START_CONFIG_SH, "--path"], capture_output=True,
                               text=True, timeout=10).stdout.strip() or "/etc/osmocom/start.config"
     except (OSError, subprocess.TimeoutExpired):
         return "/etc/osmocom/start.config"
@@ -965,7 +1146,8 @@ def _start_config():
 
 # title, Kconfig (relative to REPO), configuration written, generator run first
 KCONFIGS = (("Demarrage du banc (start.sh --configure)", "kconfig/start/Kconfig", _start_config, "start"),
-            ("Build et ISO (make menuconfig)", "Kconfig", os.path.join(REPO, ".config"), "build"))
+            ("Build et ISO (make menuconfig)", "Kconfig", os.path.join(KC_REPO, ".config") if os.access(KC_REPO, os.W_OK)
+             else os.path.join(os.path.dirname(PROFIL_PPA), "build.config"), "build"))
 
 
 def kc_arbre():
@@ -975,8 +1157,8 @@ def kc_arbre():
     session account - "mkdir: Permission denied", then Kconfig.build "not found".
     The repository itself when it can be written; otherwise a tree of LINKS to it
     in the user's cache, where only the two generated/ directories are real."""
-    if all(os.access(os.path.join(REPO, d), os.W_OK) for d in ("kconfig", "kconfig/start")):
-        return REPO
+    if all(os.access(os.path.join(KC_REPO, d), os.W_OK) for d in ("kconfig", "kconfig/start")):
+        return KC_REPO
     ombre = os.path.join(GLib.get_user_cache_dir(), "osmo-operator", "kconfig-src")
 
     def lier(src, dst):
@@ -990,21 +1172,21 @@ def kc_arbre():
     for d in ("kconfig/generated", "kconfig/start/generated"):
         os.makedirs(os.path.join(ombre, d), exist_ok=True)
     for rel, sauf in (("", ("kconfig",)), ("kconfig", ("start", "generated")), ("kconfig/start", ("generated",))):
-        for e in os.listdir(os.path.join(REPO, rel)):
+        for e in os.listdir(os.path.join(KC_REPO, rel)):
             if e not in sauf:
-                lier(os.path.join(REPO, rel, e), os.path.join(ombre, rel, e))
+                lier(os.path.join(KC_REPO, rel, e), os.path.join(ombre, rel, e))
     return ombre
 
 
 def kc_generateurs(quoi, arbre):
     """The commands that write the generated Kconfig parts of `quoi` into `arbre`."""
     if quoi == "start":
-        return [["bash", os.path.join(REPO, "kconfig/start/gen-start.sh"), os.path.join(arbre, "kconfig/start/generated")]]
-    if arbre == REPO:
+        return [["bash", os.path.join(KC_REPO, "kconfig/start/gen-start.sh"), os.path.join(arbre, "kconfig/start/generated")]]
+    if arbre == KC_REPO:
         return [["make", "-s", "kconfig-gen"]]
     g = os.path.join(arbre, "kconfig/generated")
-    return [["bash", os.path.join(REPO, "kconfig/gen-features.sh"), g],
-            ["bash", os.path.join(REPO, "kconfig/gen-params.sh"), "build", os.path.join(g, "Kconfig.params")]]
+    return [["bash", os.path.join(KC_REPO, "kconfig/gen-features.sh"), g],
+            ["bash", os.path.join(KC_REPO, "kconfig/gen-params.sh"), "build", os.path.join(g, "Kconfig.params")]]
 
 KC_VERROU = threading.Lock()
 TESTS_DIR = os.environ.get("OSMO_TESTS", os.path.join(GSM_ROOT, "tests"))
@@ -1065,9 +1247,13 @@ def _tests():
                       tt + ["run", suite], OPERATOR, True, "arret"))
         T.append(("TTCN-3 (osmo-ttcn3-hacks + TITAN)", "TTCN : toutes les suites + zip", ["bash", "-c",
                   "bash scripts/ttcn.sh run && bash scripts/ttcn.sh pack"], OPERATOR, True, "arret"))
-    if os.path.exists(os.path.join(REPO, "tools", "dsp-dump-test.sh")):   # not migrated
+    dd = arbre("tools/dsp-dump-test.sh", "operator-tools")     # [2026-12-11] operator-tool-dsp-dump-test
+    if dd:
         T.append(("DSP : la ROM lue dans l'emulation", "Dump complet du DSP (compal_dsp_dump) compare a la vraie ROM, ~4 min",
-                  ["bash", "tools/dsp-dump-test.sh"], REPO, True, ""))
+                  ["bash", "tools/dsp-dump-test.sh"], dd, True, ""))
+    if shutil.which("operator-full"):    # the PPA: operator-full replaces install.sh
+        T.append(("Depot : verifications", "Verification de l'installation (operator-full status)", ["operator-full", "status"],
+                  GSM_ROOT, False, ""))
     T += [
         ("Depot : verifications", "Verification de l'installation (install.sh --only verify)", ["bash", "install.sh", "--only", "verify"], REPO, True, ""),
         ("Depot : verifications", "Sante de chaque composant Osmocom (global_check.sh)", ["bash", "checks/global_check.sh"], (arbre("checks/global_check.sh", "ss7") or REPO), True, "banc"),
@@ -1579,16 +1765,17 @@ def infos_texte():
     s.append(env if env else "inactive (./isoler.sh on pour reserver les cpus du banc)")
     s.append("isoles au boot : %s" % (_lire("/sys/devices/system/cpu/isolated") or "aucun"))
 
-    titre("BUDGET DU DSP (INSNS)")
-    s.append(_cmd(["bash", "-c", "eval \"$(sed -n '/^insns_auto() {/,/^}/p' '%s')\"; . /run/c54x-isol.env 2>/dev/null; "
-                   "RT_CPUS_DSP=\"${ISOL_CPUS_DSP:-}\" insns_auto" % RUN_SH.replace("'", "")]) +
-             " instructions C54x par trame  (frequence max du cpu du DSP / nproc x 4,615 ms ; plafond, le DSP s'arrete a IDLE)")
+    if os.path.exists(RUN_SH):            # the budget was computed by run.sh (bench from before)
+        titre("BUDGET DU DSP (INSNS)")
+        s.append(_cmd(["bash", "-c", "eval \"$(sed -n '/^insns_auto() {/,/^}/p' '%s')\"; . /run/c54x-isol.env 2>/dev/null; "
+                       "RT_CPUS_DSP=\"${ISOL_CPUS_DSP:-}\" insns_auto" % RUN_SH.replace("'", "")]) +
+                 " instructions C54x par trame  (frequence max du cpu du DSP / nproc x 4,615 ms ; plafond, le DSP s'arrete a IDLE)")
     s.append("nproc --all : %s" % _cmd(["nproc", "--all"]))
 
-    titre("CHAINE (RUNDIR %s)" % RUNDIR)
+    titre("CHAINE (osmo-all %s, interface %s)" % (OSMO_ALL_DIR, INTERFACE_DIR))
     for n in ("dsp", "qemu", "osmocon", "mobile", "transceiver", "pont", "air", "rvinterf"):
         p = pid_de(n)
-        if p or os.path.exists(os.path.join(RUNDIR, n + ".pid")):
+        if p or n in ETAPES:
             aff = _cmd(["taskset", "-cp", str(p)]).split(":")[-1].strip() if p else "-"
             s.append("%-12s %s  cpus %s" % (n, ("pid %d" % p) if p else "arrete", aff))
     snr = snr_du_banc()
@@ -1615,7 +1802,7 @@ def infos_texte():
     sc = _start_config()
     s.append("%s : %s" % (sc, "present" if os.path.exists(sc) else "absent"))
     if os.path.exists(sc):
-        s.append("commande : " + _cmd(["bash", os.path.join(REPO, "tools", "start-config.sh"), "--print", sc]))
+        s.append("commande : " + _cmd(["bash", START_CONFIG_SH, "--print", sc]))
 
     titre("VERSIONS")
     for d in (REPO, GTK_REPO, OPERATOR, NO_RF, SCRIPTS, C54X, os.path.join(GSM_ROOT, "qosmo"),
@@ -1638,7 +1825,8 @@ def infos_texte():
 
 
 # ── the logs (Journaux tab, and the log of the Core tab) ─────────────────────
-NITB_LOGS = os.environ.get("OSMO_NITB_LOGS", "/tmp/osmo-nitb/logs")
+NITB_LOGS = os.environ.get("OSMO_NITB_LOGS") or next((d for d in ("/tmp/calypso/logs", "/tmp/osmo-nitb/logs") if os.path.isdir(d)),
+                                                     "/tmp/calypso/logs")   # [2026-12-11] osmocom (PPA) writes /tmp/calypso/logs
 # daemons the bench starts OUTSIDE systemd: their log is in NITB_LOGS
 NITB_DE = {"osmo-bts-trx": "bts.log", "proto-smsc-daemon": "smsc-op1.log", "asterisk": "asterisk.log"}
 MAILBOX = os.environ.get("CALYPSO_MAILBOX_FILE", os.path.join(os.environ.get("LOG_DIR", "/tmp/calypso/logs"), "mailbox.log"))
@@ -1652,7 +1840,10 @@ def sources_journaux():
                  ("pont", "pont : rafales BTS <-> DSP"), ("vsp", "vsp : la voix (VSP)"), ("gdb", "gdb : console de l'ARM"),
                  ("qemu-debug", "qemu -d (QEMU_DEBUG_FLAGS)"), ("transceiver", "transceiver (OSMO_TRX=1)"),
                  ("air", "air.py : l'air entre deux Calypso"), ("rvinterf", "rvinterf (FreeCalypso)")):
-        S.append(("Chaine Calypso", d, "file", os.path.join(RUNDIR, n + ".log"), "etape pas lancee"))
+        S.append(("Chaine Calypso", d, "file", journal_etape(n), "etape pas lancee"))
+    # [2026-12-11] the PPA bench: the logs of interface (bridge, radio, voice) and of osmo-all
+    for f, d in (("radio", "interface : la radio (radio.py)"), ("voix", "interface : la voix (voix_hote)")):
+        S.append(("Chaine Calypso", d, "file", os.path.join(INTERFACE_DIR, f + ".log"), "interface pas lancee"))
     S.append(("Mailbox ARM <-> DSP", "mailbox, cote DSP (c54x_exe)", "file", MAILBOX,
               "CALYPSO_MAILBOX=1 au demarrage pour l'ecrire"))
     S.append(("Mailbox ARM <-> DSP", "mailbox, cote ARM (QEMU)", "file", MAILBOX[:-4] + "-arm.log",
@@ -1665,7 +1856,8 @@ def sources_journaux():
     for n in sorted(noms):
         S.append(("Banc (%s)" % NITB_LOGS, n, "file", os.path.join(NITB_LOGS, n + ".log"), "pas ecrit par ce mode"))
     for u, d in (("osmo-banc", "le service du banc (start.sh)"), ("osmo-lte", "la 4G"), ("c54x-garde", "le garde-fou temps reel")):
-        S.append(("Services", "%s : %s" % (u, d), "journal", u, ""))
+        if os.path.exists("/etc/systemd/system/%s.service" % u) or os.path.exists("/lib/systemd/system/%s.service" % u):
+            S.append(("Services", "%s : %s" % (u, d), "journal", u, ""))
     return S
 
 
@@ -1875,8 +2067,8 @@ class Fenetre(Gtk.Window):
 
     def __init__(self, demo):
         super().__init__(title="Constellation - le banc, son air (I/Q), son coeur, son mobile")
-        self.set_icon_name("osmo-constellation")
-        ic = "/usr/share/osmo-operator/icons/osmo-constellation.svg"
+        self.set_icon_name("osmo-gtk")
+        ic = os.path.join(GTK_REPO, "data", "osmo-gtk.svg")      # [2026-12-11] shipped here (was osmo-operator's)
         if os.path.exists(ic):
             try:
                 self.set_icon_from_file(ic)
@@ -1925,12 +2117,13 @@ class Fenetre(Gtk.Window):
         # interface (the air), pbx when installed, then the phone (dspcon, qosmocon, mobile, in the
         # background: tools/osmo-gtk-telephone.sh). Otherwise launch.sh, from the scheduler module or
         # osmo-operator.
+        # [2026-12-11] osmo-all, the bench of the PPA in one tmux session: interface, osmocom, dspcon
+        # (its ROM in ~/.cache/dspcon/rom), qosmocon, mobile (-c), waiting for each socket. The
+        # options of the settings popover (profil_ppa) follow it.
         if migre():
-            self.b_go.set_tooltip_text("banc du PPA : osmocom, interface, pbx (s il est installe), puis le telephone : "
-                                       "dspcon, qosmocon, mobile (tools/osmo-gtk-telephone.sh)")
-            self.b_go.connect("clicked", lambda *_: self.lancer([], brut=["bash", "-c",
-                              "osmocom all && interface && { ! command -v pbx >/dev/null || pbx; } && bash \"$0\" start",
-                              TELEPHONE_SH]))
+            self.b_go.set_tooltip_text("osmo-all (banc du PPA) : interface, osmocom, dspcon, qosmocon, mobile, dans la session "
+                                       "tmux osmo-all ; les options des reglages (ROM, telephone, pbx) suivent")
+            self.b_go.connect("clicked", lambda *_: self.lancer([], brut=["osmo-all"] + profil_ppa()))
         else:
             self.b_go.set_tooltip_text("%s --service : tout le banc (coeur, chaine, mobile, pont)" % LAUNCH_SH)
             self.b_go.connect("clicked", lambda *_: self.lancer([], brut=["bash", LAUNCH_SH, "--service"]))
@@ -1944,14 +2137,15 @@ class Fenetre(Gtk.Window):
         # (each tool only when present: a module not installed has nothing to stop)
         arrets = []
         if migre():
-            arrets += ["bash '%s' stop" % TELEPHONE_SH.replace("'", ""),
-                       "command -v pbx >/dev/null && pbx stop", "interface stop", "osmocom stop"]
+            arrets += ["osmo-all stop"]        # the tmux session, what is left of the phone, pbx, osmocom, interface
         else:
             arrets += ["systemctl stop osmo-banc"]
         for f, a in ((RUN_SH, "--stop"), (MS_AJOUTER, "retirer tous"), (FW_SEUL, "stop"), (MG_SH, "stop")):
             if os.path.exists(f):
                 arrets.append("bash '%s' %s" % (f.replace("'", ""), a))
         self.b_stop.connect("clicked", lambda *_: self.lancer([], brut=["bash", "-c", "; ".join(arrets) + "; true"]))
+        # [2026-12-11] the chain alone is a run.sh matter: shown only where a tree still has it
+        self.chaine_seule = os.path.exists(RUN_SH)
         # THE CHAIN ALONE STOPS ALONE: run.sh --stop takes the Calypso chain of
         # instance 1 down (DSP, ARM, osmocon, bridge - and what hangs on it);
         # the core network, a systemd matter, is not touched.
@@ -1984,27 +2178,41 @@ class Fenetre(Gtk.Window):
         # DSP ROM, --gapk for the host (osmo-gapk in the osmocom mobile; with --ms-magnetite the
         # bridge codes the voice, pont/voix_hote.py). Taken at the NEXT start of the bench.
         self.c_voc = Gtk.ComboBoxText()
-        self.c_voc.append("rom", "ROM du DSP")
-        self.c_voc.append("gapk", "gapk (hote)")
+        self.ppa = migre()
+        if self.ppa:
+            self.c_voc.append("rom", "ROM TI du DSP")
+            self.c_voc.append("libre", "ROM libre du DSP")
+            self.c_voc.append("aucune", "sans DSP (couche 1 gr-gsm)")
+        else:
+            self.c_voc.append("rom", "ROM du DSP")
+            self.c_voc.append("gapk", "gapk (hote)")
         self.c_voc.set_tooltip_text("qui code la voix du banc : la ROM du DSP emule (defaut) ou gapk sur l hote (start.sh --gapk : "
                                     "le DSP ne fait que le canal ; c est ce qu il faut pour la voix d un Magnetite). Garde dans "
                                     "/etc/default/osmo-banc, pris au PROCHAIN « Demarrer le banc »")
-        lu = dict(x.split("=", 1) for x in _cmd(["bash", BANC_ARGS, "lire"], timeout=5).split() if "=" in x)
+        if self.ppa:
+            self.c_voc.set_tooltip_text("le DSP du PROCHAIN « Demarrer le banc » (osmo-all --rom-ti, --rom-free, --no-rom). "
+                                        "Garde dans %s" % PROFIL_PPA)
+        lu = dict(x.split("=", 1) for x in self._banc_lire(["lire"]).split() if "=" in x)
         voc = lu.get("voc", "rom")
-        self.c_voc.set_active_id(voc if voc in ("rom", "gapk") else "rom")
-        self._c_voc_h = self.c_voc.connect("changed", lambda c: c.get_active_id() and self.lancer(
-            [], brut=["bash", BANC_ARGS, "vocodeur", c.get_active_id()],
-            apres=lambda _rc: GLib.idle_add(self._profil_relire)))
+        self.c_voc.set_active_id(voc if voc in ("rom", "gapk", "libre", "aucune") else "rom")
+        self._c_voc_h = self.c_voc.connect("changed", lambda c: c.get_active_id() and self._banc_args(
+            ["vocodeur", c.get_active_id()]))
         # THE PHONE OF THE BENCH, same file: the osmocom mobile, or the TI firmware (Magnetite) on the
         # bridge - start.sh --bts-classique --ms-magnetite --gapk, the start that gives it its voice
         # (the bridge codes it, so the vocoder goes to gapk with it).
         self.c_ms = Gtk.ComboBoxText()
         self.c_ms.append("osmocom", "mobile osmocom")
-        self.c_ms.append("magnetite", "Magnetite (firmware TI, voix)")
+        if self.ppa:
+            self.c_ms.append("ccch_scan", "ccch_scan (ecoute du CCCH)")
+        else:
+            self.c_ms.append("magnetite", "Magnetite (firmware TI, voix)")
         self.c_ms.set_tooltip_text("le telephone du banc au PROCHAIN « Demarrer le banc » : le mobile osmocom (defaut), ou le "
                                    "firmware TI Magnetite sur le pont avec sa voix codee par l hote "
                                    "(start.sh --bts-classique --ms-magnetite --gapk). Garde dans /etc/default/osmo-banc")
-        self.c_ms.set_active_id(lu.get("ms") if lu.get("ms") in ("osmocom", "magnetite") else "osmocom")
+        if self.ppa:
+            self.c_ms.set_tooltip_text("la couche 3 du PROCHAIN « Demarrer le banc » : le mobile osmocom, ou ccch_scan "
+                                       "(osmo-all ccch_scan). Garde dans %s" % PROFIL_PPA)
+        self.c_ms.set_active_id(lu.get("ms") if lu.get("ms") in ("osmocom", "magnetite", "ccch_scan") else "osmocom")
 
         def telephone_choisi(c):
             if not c.get_active_id():
@@ -2013,8 +2221,7 @@ class Fenetre(Gtk.Window):
                 self.c_voc.handler_block(self._c_voc_h)
                 self.c_voc.set_active_id("gapk")
                 self.c_voc.handler_unblock(self._c_voc_h)
-            self.lancer([], brut=["bash", BANC_ARGS, "telephone", c.get_active_id()],
-                        apres=lambda _rc: GLib.idle_add(self._profil_relire))
+            self._banc_args(["telephone", c.get_active_id()])
         self._c_ms_h = self.c_ms.connect("changed", telephone_choisi)
         # [2026-12-04] THE ASM LOGS OF THE EMULATED ARM, an option of the next start (start.sh
         # --assembly-logs, kept in OSMO_BANC_ARGS by osmo-banc-args.sh asm oui|non): QEMU -d in_asm
@@ -2024,9 +2231,8 @@ class Fenetre(Gtk.Window):
                                     "(QEMU -d in_asm, chaque bloc a sa traduction) et anneau des blocs executes (tbring), "
                                     "dans /var/tmp/c54x-pont/qemu-asm.log et qemu-tbring. Garde dans /etc/default/osmo-banc")
         self.c_asm.set_active(lu.get("asm") == "oui")
-        self._c_asm_h = self.c_asm.connect("toggled", lambda c: self.lancer(
-            [], brut=["bash", BANC_ARGS, "asm", "oui" if c.get_active() else "non"],
-            apres=lambda _rc: GLib.idle_add(self._profil_relire)))
+        self._c_asm_h = self.c_asm.connect("toggled", lambda c: self._banc_args(
+            ["asm", "oui" if c.get_active() else "non"]))
         # [2026-12-04] THE COMMON PROFILE, the whole line: what the red phone, « Demarrer le banc »,
         # launch.sh and start.sh (without a set-up option) all start. Written by the lists above
         # word by word, here as a whole (osmo-banc-args.sh ecrire), or reset to the default bench.
@@ -2048,12 +2254,16 @@ class Fenetre(Gtk.Window):
             except ValueError as e:
                 self.ecrire("profil : %s\n" % e)
                 return
-            self.lancer([], brut=["bash", BANC_ARGS, "ecrire"] + mots,
-                        apres=lambda _rc: GLib.idle_add(self._profil_relire))
+            self._banc_args(["ecrire"] + mots)
         self.b_profil_ecrire.connect("clicked", profil_ecrire)
         self.e_profil.connect("activate", profil_ecrire)
-        self.b_profil_reset.connect("clicked", lambda *_: self.lancer(
-            [], brut=["bash", BANC_ARGS, "reset"], apres=lambda _rc: GLib.idle_add(self._profil_relire)))
+        self.b_profil_reset.connect("clicked", lambda *_: self._banc_args(["reset"]))
+        if self.ppa:
+            self.e_profil.set_placeholder_text("(aucune option : ROM TI, mobile osmocom)")
+            self.e_profil.set_tooltip_text("les options d osmo-all du prochain « Demarrer le banc » : --rom-ti | --rom-free | "
+                                           "--no-rom, ccch_scan, pbx, grgsm. Gardees dans %s" % PROFIL_PPA)
+            self.b_profil_ecrire.set_tooltip_text("la ligne ci-dessus devient les options d osmo-all du prochain demarrage")
+            self.b_profil_reset.set_tooltip_text("options par defaut : pbx s il est installe, ROM TI, mobile osmocom")
         # [2026-12-04] THE START FOR THE MAGNETITE AND ITS VOICE, in one button: the script checks the
         # conditions (flash image, libgsm), sets the ones it can (Magnetite on the bridge + gapk,
         # A5/0), stops what runs and starts the bench. The lists follow, without running twice.
@@ -2097,6 +2307,15 @@ class Fenetre(Gtk.Window):
             c.set_hexpand(True)
             g.attach(c, 1, ligne, 1, 1)
         g.attach(self.c_asm, 0, 4, 2, 1)
+        if self.ppa:                         # QEMU's asm logs: a start.sh option, no osmo-all one
+            self.c_asm.set_no_show_all(True)
+        # [2026-12-11] the other starts only when they can run: the Magnetite start of the old bench
+        # (osmo-banc.service, start.sh) and the chain alone (run.sh)
+        if not self.chaine_seule:          # osmo-demarrage-magnetite.sh starts osmo-banc.service (start.sh, run.sh)
+            self.b_go_mg.set_no_show_all(True)
+        if not self.chaine_seule:
+            self.b_chaine.set_no_show_all(True)
+            self.b_stop_chaine.set_no_show_all(True)
         g.attach(Gtk.Label(label="Profil commun", xalign=0), 0, 5, 1, 1)
         g.attach(self.e_profil, 1, 5, 1, 1)
         bp = Gtk.Box(spacing=6)
@@ -2176,8 +2395,17 @@ class Fenetre(Gtk.Window):
         self.onglets.append_page(self.jx_page, Gtk.Label(label="Journaux"))
         # the web console (osmo-egprs-web) is no longer a web page inside the window: its
         # frames, its decoding, its cells and its recorder are GTK widgets (osmo_gtk_trames.py)
-        self.trames = PageTrames(self.WEB_URL, lancer_service=lambda apres: self.lancer(
-            [], argv=["systemctl", "start", "osmo-egprs-web"], root=True, apres=lambda _rc: apres()))
+        # [2026-12-11] osmo-egprs-web is in no package of the PPA (only osmo-operator had it, in
+        # /opt/GSM/osmo-egprs-web): without its unit the start says so instead of a systemctl error
+        def egprs_web(apres):
+            if not any(os.path.exists(d + "/osmo-egprs-web.service") for d in ("/etc/systemd/system", "/lib/systemd/system",
+                                                                                "/usr/lib/systemd/system")):
+                self.ecrire("osmo-egprs-web (la console Trames/FFT, port 8080) n'est dans aucun paquet du PPA : "
+                            "elle vient de l'image osmo-operator. OSMO_GTK_WEB_URL : une autre console.\n")
+                apres()
+                return
+            self.lancer([], argv=["systemctl", "start", "osmo-egprs-web"], root=True, apres=lambda _rc: apres())
+        self.trames = PageTrames(self.WEB_URL, lancer_service=egprs_web)
         self.onglets.append_page(self.trames, Gtk.Label(label="Trames"))
         # [2026-12-03] the spectra of the console (its fft / spectres pages), in GTK too
         self.fft = PageFft(self.WEB_URL, lancer_service=self.trames.lancer_service)
@@ -2515,12 +2743,21 @@ class Fenetre(Gtk.Window):
         l = Gtk.Box(spacing=6)
         v.pack_start(l, False, False, 0)
         l.pack_start(titre("Le mobile du banc (MS 1)"), False, False, 0)
-        go = Gtk.Button(label="Demarrer le mobile (etape 4)")
-        go.connect("clicked", lambda *_: self.lancer(["--step", "4"]))
+        # [2026-12-11] the PPA bench: the mobile as osmo-all starts it (mobile -c root's mobile.cfg),
+        # in a window of its tmux session when it runs, else in the background; its log in
+        # /tmp/osmo-all/mobile.log. run.sh --step 4 only where a tree still has run.sh.
+        if os.path.exists(RUN_SH):
+            go = Gtk.Button(label="Demarrer le mobile (etape 4)")
+            go.connect("clicked", lambda *_: self.lancer(["--step", "4"]))
+        else:
+            go = Gtk.Button(label="Demarrer le mobile")
+            go.set_tooltip_text("mobile -c ~/.osmocom/bb/mobile.cfg (root), dans la session tmux osmo-all si elle tourne ; "
+                                "journal %s/mobile.log" % OSMO_ALL_DIR)
+            go.connect("clicked", lambda *_: self.lancer([], brut=["bash", "-c", MOBILE_PPA, OSMO_ALL_DIR]))
         stop = Gtk.Button(label="Arreter le mobile")
         r = os.path.join(RUNDIR, "mobile.pid").replace("'", "")
         stop.connect("clicked", lambda *_: self.lancer([], brut=["bash", "-c",
-                     "p=$(cat '%s' 2>/dev/null) && kill $p && rm -f '%s' && echo mobile arrete" % (r, r)]))
+                     "p=$(cat '%s' 2>/dev/null || pgrep -x mobile) && kill $p && rm -f '%s' && echo mobile arrete" % (r, r)]))
         self.l23_etat = Gtk.Label(xalign=0)
         self.l23_etat.set_use_markup(True)
         l.pack_start(go, False, False, 6)
@@ -2541,8 +2778,11 @@ class Fenetre(Gtk.Window):
         if e.get("L1") in ("faketrx", "virtphy"):
             return e.get("APP") or "aucune", e["L1"]
         try:
-            with open("/tmp/c54x-pont%s/mobile.pid" % ("" if n == 1 else n)) as f:
-                pid = int(f.read().strip())
+            pid = pid_de("mobile", n) or (pid_proc_pid("ccch_scan") if n == 1 else None)
+            if not pid and n != 1 and _tcp_ecoute(4247 + 100 * (n - 1)):
+                return "mobile", "qemu"          # interface instance N mobile (root, its own VTY port)
+            if not pid:
+                raise OSError("pas de couche 3")
             with open("/proc/%d/cmdline" % pid, "rb") as f:
                 mots = f.read().decode("utf-8", "replace").split("\0")
         except (OSError, ValueError):
@@ -2682,7 +2922,7 @@ class Fenetre(Gtk.Window):
             for bt in self.l23_boutons:
                 bt.set_sensitive(True)
             self.l23_lister()
-        self.lancer([], argv=["bash", MS_AJOUTER] + argv, cwd=REPO, root=True, env={"GSM_ROOT": GSM_ROOT}, apres=apres)
+        self.lancer([], argv=["bash", MS_AJOUTER] + argv, cwd=cwd_sur(REPO), root=True, env={"GSM_ROOT": GSM_ROOT}, apres=apres)
 
     def _onglet_l23(self):
         b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -2776,7 +3016,7 @@ class Fenetre(Gtk.Window):
             return
         try:
             out = subprocess.run(["bash", INSTALL_SH, "--list"], capture_output=True, text=True, timeout=20,
-                                 env=dict(os.environ, NO_COLOR="1"), cwd=REPO).stdout
+                                 env=dict(os.environ, NO_COLOR="1"), cwd=cwd_sur(REPO)).stdout
         except (OSError, subprocess.TimeoutExpired) as e:
             self._ecrire_install("install.sh --list : %s\n" % e)
             return
@@ -2806,7 +3046,7 @@ class Fenetre(Gtk.Window):
         def faire():
             try:
                 out = subprocess.run(["bash", INSTALL_SH, "--check"], capture_output=True, text=True, timeout=120,
-                                     env=dict(os.environ, NO_COLOR="1"), cwd=REPO).stdout
+                                     env=dict(os.environ, NO_COLOR="1"), cwd=cwd_sur(REPO)).stdout
             except (OSError, subprocess.TimeoutExpired) as e:
                 out = "install.sh --check : %s\n" % e
             GLib.idle_add(self._etats_install, self._sans_couleur(out))
@@ -2831,13 +3071,21 @@ class Fenetre(Gtk.Window):
         self.install_store.clear()
         for l in out.splitlines()[1:]:
             c = l.split()
-            if len(c) < 3 or l.startswith(" ") or ":" in c[0]:
+            # [2026-12-11] a note of operator-full (« sources du PPA (deb-src) : ... ») is no module
+            if len(c) < 3 or l.startswith(" ") or ":" in c[0] or " : " in l:
                 continue
             ok = c[2].startswith("install")
             v = c[3] if len(c) > 3 else ""
             o = " ".join(c[4:]) if len(c) > 4 else ""
             self.install_store.append(['<span foreground="%s">●</span>' % style.tm("#50FA7B" if ok else "#FF5555"),
                                        c[0], c[1], c[2], v, o])
+        # [2026-12-11] what operator-full status leaves out: this window, the tools, the whole PPA
+        for mod, paq in (("osmo-gtk", "osmo-gtk"), ("tools", "operator-tools"), ("(tout)", "operator-ppa")):
+            v = _cmd(["dpkg-query", "-W", "-f", "${db:Status-Abbrev} ${Version}", paq], timeout=5).split()
+            ok = bool(v) and v[0] == "ii"
+            self.install_store.append(['<span foreground="%s">●</span>' % style.tm("#50FA7B" if ok else "#888888"),
+                                       mod, paq, "installé" if ok else "absent", v[1] if ok and len(v) > 1 else "",
+                                       "PPA" if ok else "sudo apt install %s" % paq])
         self._remplir(self.install_log, "$ operator-full status\n" + out)
         return False
 
@@ -2851,7 +3099,7 @@ class Fenetre(Gtk.Window):
             return
         argv = (["operator-full"] if self._ppa else ["bash", INSTALL_SH]) + args
         self._remplir(self.install_log, "$ %s%s\n" % (" ".join(argv), "   [root]" if root else ""))
-        self.lancer([], argv=argv, cwd=REPO if os.path.isdir(REPO) else "/", ecrire=self._ecrire_install, root=root, env={"GSM_ROOT": GSM_ROOT},
+        self.lancer([], argv=argv, cwd=cwd_sur(REPO) if os.path.isdir(REPO) else "/", ecrire=self._ecrire_install, root=root, env={"GSM_ROOT": GSM_ROOT},
                     apres=lambda rc: self.install_verifier())
 
     # ══ THE FIRMWARES of the Mobile tab (its launcher: _onglet_mobile) ═════
@@ -2906,7 +3154,7 @@ class Fenetre(Gtk.Window):
         """The models and their firmwares, read from the disk (osmo-firmware-seul.sh liste)."""
         try:
             r = subprocess.run(["bash", FW_SEUL, "liste"], capture_output=True, text=True, timeout=20,
-                               env=dict(os.environ, GSM_ROOT=GSM_ROOT), cwd=REPO)
+                               env=dict(os.environ, GSM_ROOT=GSM_ROOT), cwd=cwd_sur(REPO))
             out, err = r.stdout, r.stderr
         except (OSError, subprocess.TimeoutExpired) as e:
             out, err = "", "%s liste : %s\n" % (FW_SEUL, e)
@@ -3134,7 +3382,10 @@ class Fenetre(Gtk.Window):
         if c is None or not c[2] or not x.isdigit() or x == "1":
             return
         app = self.mo_app.get_active_id() or "mobile"
-        if self._fw_app(c) == "magnetite":
+        if self._fw_app(c) == "magnetite" and not os.path.exists(RUN_SH):
+            # [2026-12-11] the PPA bench: the flash image in instance X (qosmocon -n, ti925t), alone
+            self._mo_commande(["start", "magnetite", c[1]], script=FW_SEUL, env={"OSMO_FW_INSTANCE": x}, voulu=x)
+        elif self._fw_app(c) == "magnetite":
             # as the bench does it: start.sh --ms-only X --ms-magnetite --gapk | --vocoder-rom
             self._mo_commande(["--ms-only", x, "--ms-magnetite",
                                "--gapk" if (self.mo_voc.get_active_id() or "gapk") == "gapk" else "--vocoder-rom"],
@@ -3382,14 +3633,9 @@ class Fenetre(Gtk.Window):
     @staticmethod
     def _mo_vivant(n):
         """Instance n runs (pid of its DSP; a root process seen from the desktop user: EPERM = alive)."""
-        try:
-            with open("/tmp/c54x-pont%s/dsp.pid" % ("" if n == 1 else n)) as f:
-                os.kill(int(f.read().strip()), 0)
-        except PermissionError:
-            return True
-        except (OSError, ValueError):
-            return False
-        return True
+        # [2026-12-11] pid_de: the RUNDIR of an instance, and for the bench's own (1) the PPA
+        # bench's c54x_exe, or its QEMU alone (osmo-all --no-rom)
+        return bool(pid_de("dsp", n) or (n == 1 and pid_de("qemu")) or (n != 1 and instance_vivante(n)))
 
     MO_INSTANCES = (1, 2, 3, 4, 5, 6)   # from 1, the bench's own (shown, not launched from here)
 
@@ -3565,6 +3811,13 @@ class Fenetre(Gtk.Window):
         self.mo_log_absent = None
         m = ("seul", "magnetite", "") if q == "mg" else self._mo_marque(q)   # what its launcher loaded there
         d = "/dev/shm/magnetite" if q == "mg" else "/tmp/c54x-pont%s" % ("" if q == "1" else q)
+
+        def fj(nom):
+            """[2026-12-11] the log of the bench's own phone (instance 1) on the PPA bench: osmo-all's
+            and interface's (journal_etape), unless a bench from before wrote the RUNDIR."""
+            if q == "1" and not os.path.exists("%s/%s.log" % (d, nom)):
+                return journal_etape(nom)
+            return "%s/%s.log" % (d, nom)
         mg = bool(m and m[1] == "magnetite")
         # [2026-12-04] THE LIST FOLLOWS THE PHONE SHOWN: QEMU and DSP are offered when the instance
         # has these logs (a Calypso chain; not faketrx / virtphy). For a Magnetite of an instance
@@ -3572,14 +3825,14 @@ class Fenetre(Gtk.Window):
         mg_inst = mg and q != "mg"
         choix = [("osmocon", "firmware (journal de QEMU)" if mg_inst else "osmocon (le firmware)"),
                  ("l23", "couche 2/3 (traces rvinterf)" if mg else "couche 2/3 (mobile.log)")]
-        if not mg_inst and os.path.exists(d + "/qemu.log"):
+        if not mg_inst and os.path.exists(fj("qemu")):
             choix.append(("qemu", "QEMU (l ARM emule)"))
-        if os.path.exists(d + "/dsp.log"):
+        if os.path.exists(fj("dsp")):
             choix.append(("dsp", "DSP (c54x_exe)"))
         # the bridge is the one of the bench (it serves instance 1, and the others through the
         # air); the air writes its own air.log (relay between Calypsos) or speaks in the log of
         # the bridge that launched it (lines « air : », shown alone)
-        pont = next((c for c in (d + "/pont.log", "/dev/shm/pont.log") if os.path.exists(c)), None) if q != "mg" else None
+        pont = next((c for c in (fj("pont"), "/dev/shm/pont.log") if os.path.exists(c)), None) if q != "mg" else None
         air = d + "/air.log" if os.path.exists(d + "/air.log") else None
         if pont:
             choix.append(("pont", "pont (BTS <-> telephones)"))
@@ -3604,13 +3857,13 @@ class Fenetre(Gtk.Window):
                 "pont" if j == "pont" else "air" if air else "air (ses lignes dans le journal du pont)", self.mo_log_chemin))
             return
         if j in ("qemu", "dsp"):
-            self.mo_log_chemin = "%s/%s.log" % (d, j)
+            self.mo_log_chemin = fj(j)
             self.mo_log_titre.set_text("%s : %s" % ("QEMU (ARM, peripheriques)" if j == "qemu" else "DSP C54x (c54x_exe)",
                                                     self.mo_log_chemin))
             return
         l23 = j == "l23"
         if l23:
-            self.mo_log_chemin = d + "/mobile.log"
+            self.mo_log_chemin = fj("mobile")
             prog = "aucune" if q == "mg" else self._l23_prog(int(q))[0]
             genre = "couche 2/3 (%s)" % ("pas de programme" if prog == "aucune" else prog)
             if mg:
@@ -3633,7 +3886,7 @@ class Fenetre(Gtk.Window):
             self.mo_log_chemin = os.path.join(d, "rvinterf.log" if q == "mg" else "qemu.log")
             genre = "traces du firmware Magnetite"
         else:
-            self.mo_log_chemin = d + "/osmocon.log"
+            self.mo_log_chemin = fj("osmocon")
             self.mo_log_console = bool(m and m[0] == "seul")
             genre = "console du firmware %s %s" % m[1:] if self.mo_log_console else \
                 "osmocon (%s %s)" % m[1:] if m else "osmocon"
@@ -3710,7 +3963,7 @@ class Fenetre(Gtk.Window):
             self.mo_lister()
             self._mo_voulu = None       # launch failed: nothing to jump to later
             self.fw_etat_lire()
-        self.lancer([], argv=argv, cwd=REPO, ecrire=lambda t: self._ajouter_couleur(self.mo_log, t) and False,
+        self.lancer([], argv=argv, cwd=cwd_sur(REPO), ecrire=lambda t: self._ajouter_couleur(self.mo_log, t) and False,
                     root=True, env=dict({"GSM_ROOT": GSM_ROOT}, **(env or {})), apres=apres)
 
     def mo_retirer(self):
@@ -3866,7 +4119,7 @@ class Fenetre(Gtk.Window):
                 "ce noeud est le hub, tunnel arrete" if role.startswith("hub") else
                 "pas encore de tunnel : « Appliquer » fait de ce noeud le hub 10.99.0.1, ou « Ouvrir une invitation »" if role.startswith("aucun") else
                 GLib.markup_escape_text(role.replace("monte", "- tunnel monte").replace("arrete", "- tunnel arrete"))))
-        self.lancer([], argv=["bash", "-c", 'bash "$0" lire; bash "$0" role', WG_SH], cwd=REPO,
+        self.lancer([], argv=["bash", "-c", 'bash "$0" lire; bash "$0" role', WG_SH], cwd=cwd_sur(REPO),
                     ecrire=lambda t: recu.append(t) and False, root=True, apres=apres)
         return False
 
@@ -3880,7 +4133,7 @@ class Fenetre(Gtk.Window):
             self._rs_occupe(False)
             self.rs_privee.set_text("")
             self.rs_actualiser()
-        self.lancer([], argv=["bash", WG_SH] + args, cwd=REPO, ecrire=self._rs_ecrire, root=True, env=env, apres=apres)
+        self.lancer([], argv=["bash", WG_SH] + args, cwd=cwd_sur(REPO), ecrire=self._rs_ecrire, root=True, env=env, apres=apres)
 
     def rs_appliquer(self):
         cle = self.rs_privee.get_text().strip()
@@ -3916,7 +4169,7 @@ class Fenetre(Gtk.Window):
 
         def apres(_rc):
             self._rs_occupe(False)
-        self.lancer([], argv=["bash", BANC_ARGS] + args, cwd=REPO, ecrire=self._rs_ecrire, root=True, apres=apres)
+        self.lancer([], argv=["bash", BANC_ARGS] + args, cwd=cwd_sur(REPO), ecrire=self._rs_ecrire, root=True, apres=apres)
 
     def rs_lora_enregistrer(self):
         n, p = self.rs_lora.get_active_id() or "non", self.rs_lora_port.get_active_id() or "auto"
@@ -3991,7 +4244,7 @@ class Fenetre(Gtk.Window):
         return b
 
     def _kc_lib(self):
-        d = os.path.join(REPO, "tools", "kconfig")
+        d = os.path.join(KC_REPO, "tools", "kconfig")
         if d not in sys.path:
             sys.path.insert(0, d)
         import kconfiglib
@@ -4011,10 +4264,10 @@ class Fenetre(Gtk.Window):
             try:
                 arbre = kc_arbre()
             except OSError as e:
-                arbre, msg = REPO, "arbre Kconfig : %s\n" % e
+                arbre, msg = KC_REPO, "arbre Kconfig : %s\n" % e
             for cmd in kc_generateurs(gen, arbre):
                 try:
-                    r = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True, timeout=180)
+                    r = subprocess.run(cmd, cwd=cwd_sur(arbre), capture_output=True, text=True, timeout=180)
                     if r.returncode:
                         msg += "%s : code %d\n%s" % (" ".join(cmd), r.returncode, r.stdout[-2000:] + r.stderr[-2000:])
                 except (OSError, subprocess.TimeoutExpired) as e:
@@ -4045,7 +4298,7 @@ class Fenetre(Gtk.Window):
         if g != self.kc_gen:
             return False                        # another Kconfig was chosen meanwhile
         self.kc, self.kc_cfg = kc, cfg
-        self.kc_fichier.set_text("%s  ->  %s%s" % (os.path.join(REPO, kfile), cfg,
+        self.kc_fichier.set_text("%s  ->  %s%s" % (os.path.join(KC_REPO, kfile), cfg,
                                                    "" if os.path.exists(cfg) else "  (pas encore ecrit)"))
         self.kc_remplir()
         if msg:
@@ -4175,7 +4428,7 @@ class Fenetre(Gtk.Window):
         l += ["", getattr(node, "help", None) or "*(pas d'aide)*"]
         for w in self.kc_help.get_children():
             self.kc_help.remove(w)
-        md_buffer(self.kc_help.get_buffer(), "\n".join(l) + "\n", vue=self.kc_help, base=REPO)
+        md_buffer(self.kc_help.get_buffer(), "\n".join(l) + "\n", vue=self.kc_help, base=KC_REPO)
 
     def kc_enregistrer(self, ensuite=None):
         if not self.kc:
@@ -4205,13 +4458,23 @@ class Fenetre(Gtk.Window):
             self._remplir(self.kc_help, "« Enregistrer et demarrer » sert la configuration de demarrage ; "
                                         "le build se lance par make (onglet Infos : commandes).\n", bas=False)
             return
-        start = os.path.join(REPO, "start.sh").replace("'", "")
+        start = START_SH.replace("'", "")
         c = cfg.replace("'", "")
+        if not os.path.exists(RUN_SH):
+            # [2026-12-11] start.sh (scheduler) runs the bench through run.sh, gone with the PPA: the
+            # configuration is saved (and its globals written when osmo-db is installed), the bench
+            # starts with « Demarrer le banc » (osmo-all)
+            def go():
+                if os.path.exists(OSMO_DB):
+                    self.lancer([], brut=["python3", OSMO_DB, "globals-depuis-config", c])
+                self._kc_ecrire("configuration enregistree ; le banc du PPA demarre par « Demarrer le banc » (osmo-all)\n")
+            self.kc_enregistrer(ensuite=go)
+            return
 
         def go():
             self.onglets.set_current_page(0)
-            self.lancer([], brut=["bash", "-c", "python3 '%s/tools/osmo-db.py' globals-depuis-config '%s' && "
-                                  "OSMO_CONFIGURE=1 bash '%s' --config='%s' --no-attach" % (REPO, c, start, c)])
+            self.lancer([], brut=["bash", "-c", "python3 '%s' globals-depuis-config '%s' && "
+                                  "OSMO_CONFIGURE=1 bash '%s' --config='%s' --no-attach" % (OSMO_DB.replace("'", ""), c, start, c)])
         self.kc_enregistrer(ensuite=go)
 
     # ══ TESTS ══════════════════════════════════════════════════════════════
@@ -4829,7 +5092,7 @@ class Fenetre(Gtk.Window):
                % {"t": tmp, "d": TRUNK_DIR})
         self.tk["mdp"].set_text("")
         self._remplir(self.tk_sortie, "ecriture du trunk %s@%s ...\n" % (v["user"], v["serveur"]))
-        self.lancer([], argv=["bash", "-c", cmd], cwd=REPO, ecrire=self._tk_dire)
+        self.lancer([], argv=["bash", "-c", cmd], cwd=cwd_sur(REPO), ecrire=self._tk_dire)
 
     def tk_etat(self):
         self._remplir(self.tk_sortie, "")
@@ -4838,14 +5101,14 @@ class Fenetre(Gtk.Window):
                               "|| echo 'pas de trunk ecrit (%(d)s/pjsip_trunk.conf)'; "
                               "asterisk -rx 'pjsip show registrations' 2>&1 | tail -n 8; "
                               "asterisk -rx 'pjsip show endpoint trunk_sip' 2>&1 | grep -E 'Endpoint:|Contact:|Unable' | head -n 4"
-                              % {"d": TRUNK_DIR}], cwd=REPO, ecrire=self._tk_dire)
+                              % {"d": TRUNK_DIR}], cwd=cwd_sur(REPO), ecrire=self._tk_dire)
 
     def tk_retirer(self):
         self._remplir(self.tk_sortie, "")
         self.lancer([], argv=["bash", "-c",
                               "rm -f %(d)s/pjsip_trunk.conf && asterisk -rx 'module reload res_pjsip.so' >/dev/null 2>&1; "
                               "echo 'trunk retire : plus de sortie SIP vers l exterieur'" % {"d": TRUNK_DIR}],
-                    cwd=REPO, ecrire=self._tk_dire)
+                    cwd=cwd_sur(REPO), ecrire=self._tk_dire)
 
     # ══ JOURNAUX: chain (dsp, qemu, osmocon, mobile, pont...), mailbox, Osmocom ══
     def _onglet_journaux(self):
@@ -5075,7 +5338,7 @@ class Fenetre(Gtk.Window):
         self.tel_demarrage.set_sensitive(False)
         self.tel_heure.set_text("Demarrage de osmo-inscription...")
         self.lancer([], argv=["systemctl", "start", "osmo-inscription.service"],
-                    cwd=REPO, root=True, apres=self._tel_demarre)
+                    cwd=cwd_sur(REPO), root=True, apres=self._tel_demarre)
         return False
 
     def _tel_demarre(self, rc):
@@ -5248,7 +5511,7 @@ class Fenetre(Gtk.Window):
                     "  VTY %d" % port if port else ""))
 
             def lire(n=n):
-                f = os.path.join(RUNDIR if n == 1 else "/tmp/c54x-pont%d" % n, "mobile.log")
+                f = journal_etape("mobile") if n == 1 else os.path.join("/tmp/c54x-pont%d" % n, "mobile.log")
                 t = queue(f, ansi=True) or "(pas de %s)\n" % f
                 GLib.idle_add(self._jn_l23, t, colorer(t), n)
         self._jn_occupe = True
@@ -5319,8 +5582,8 @@ class Fenetre(Gtk.Window):
     def _profil_relire(self):
         """The common profile as it is on the disk: the line, and the lists and box that read it
         (without running their commands again)."""
-        self.e_profil.set_text(_cmd(["bash", BANC_ARGS, "profil"], timeout=5).strip())
-        lu = dict(x.split("=", 1) for x in _cmd(["bash", BANC_ARGS, "lire"], timeout=5).split() if "=" in x)
+        self.e_profil.set_text(self._banc_lire(["profil"]).strip())
+        lu = dict(x.split("=", 1) for x in self._banc_lire(["lire"]).split() if "=" in x)
         for c, h, v, defaut in ((self.c_ms, self._c_ms_h, lu.get("ms"), "osmocom"),
                                 (self.c_voc, self._c_voc_h, lu.get("voc"), "rom")):
             c.handler_block(h)
@@ -5332,12 +5595,26 @@ class Fenetre(Gtk.Window):
         self._reglages_dire()
         return False
 
+    def _banc_lire(self, args):
+        """osmo-banc-args.sh lire|profil, or its PPA counterpart."""
+        if getattr(self, "ppa", migre()):
+            return banc_args(args)
+        return _cmd(["bash", BANC_ARGS] + args, timeout=5)
+
+    def _banc_args(self, args):
+        """Changes a start option: in the window's file on the PPA bench, else osmo-banc-args.sh (root)."""
+        if self.ppa:
+            self.ecrire(banc_args(args))
+            GLib.idle_add(self._profil_relire)
+            return
+        self.lancer([], brut=["bash", BANC_ARGS] + args, apres=lambda _rc: GLib.idle_add(self._profil_relire))
+
     def _reglages_dire(self):
         """The settings button says what the next start will take."""
         a5 = self.c_a5.get_active()
         self.l_reglages.set_text("%s · %s · %s" % (
-            {"magnetite": "Magnetite"}.get(self.c_ms.get_active_id(), "osmocom"),
-            {"gapk": "gapk"}.get(self.c_voc.get_active_id(), "ROM"),
+            {"magnetite": "Magnetite", "ccch_scan": "ccch_scan"}.get(self.c_ms.get_active_id(), "osmocom"),
+            {"gapk": "gapk", "libre": "ROM libre", "aucune": "sans DSP"}.get(self.c_voc.get_active_id(), "ROM"),
             self.A5_NOMS[a5].replace(" (en clair)", "") if a5 >= 0 else "A5/?")
             + (" · asm" if self.c_asm.get_active() else ""))
 
@@ -5895,13 +6172,19 @@ OUTILS = (
     ("Sonde des timeslots", "tools/osmo-ts-probe.py", ("capture",)),
     ("Etat conky", "tools/conky-osmo-status.sh", ("desktop",)),
     ("Verifications SS7 (onglet Tests)", "checks/ss7_check.sh", ("ss7",)),
-    ("Verifications Osmocom (global_check.sh)", "checks/global_check.sh", ()),
-    ("Kconfig du demarrage", "kconfig/start/Kconfig", ()),
-    ("Kconfig du build et de l ISO", "Kconfig", ()),
-    ("start-config.sh (Kconfig, Infos)", "tools/start-config.sh", ()),
-    ("Installation pas a pas (install.sh)", "install.sh", ()),
-    ("Dump du DSP (onglet Tests)", "tools/dsp-dump-test.sh", ()),
+    ("Verifications Osmocom (global_check.sh)", "checks/global_check.sh", ("ss7",)),
+    ("Kconfig du demarrage", "kconfig/start/Kconfig", ("build",)),
+    ("Kconfig du build et de l ISO", "Kconfig", ("build",)),
+    ("kconfiglib (onglet Kconfig)", "tools/kconfig/kconfiglib.py", ("build",)),
+    ("start-config.sh (Kconfig, Infos)", "tools/start-config.sh", ("operator-tools",)),
+    ("osmo-db.py (Kconfig : globals)", "tools/osmo-db.py", ("operator-tools",)),
+    ("Dump du DSP (onglet Tests)", "tools/dsp-dump-test.sh", ("operator-tools",)),
+    ("Installation pas a pas (install.sh, remplace par operator-full)", "install.sh", ()),
+    ("Supplements, Magnetite a installer (addition.sh)", "addition.sh", ("addition",)),
+    ("Chaine seule, etape 4 du mobile (c54x_exe/run.sh, banc d avant)", "run.sh", ("c54x_exe",)),
 )
+# [2026-12-11] the PPA package of each module (operator-tools: one package per tool, operator-tool-<name>)
+PAQUET_MODULE = {"operator-tools": "operator-tools", "c54x_exe": "c54x-exe"}
 
 
 def rapport_migration():
@@ -5913,7 +6196,7 @@ def rapport_migration():
         d = arbre(rel, *mods)
         if d is None:
             ou = "NULLE PART (%s)" % ("module %s non installe : apt install %s" % (mods[0], " ".join(
-                "osmo-banc-" + m for m in mods)) if mods else "pas migre, osmo-operator absent")
+                PAQUET_MODULE.get(m, "osmo-banc-" + m) for m in mods)) if mods else "pas migre, osmo-operator absent")
         elif d == REPO:
             ou = "osmo-operator (%s)" % ("pas migre" if not mods else "module %s non installe" % mods[0])
         else:
