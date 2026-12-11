@@ -16,6 +16,7 @@
 #   l1 N | l23 N                                state: qemu|arret ; the program of layer 2/3|aucune
 #   start MODELE FICHIER  (OSMO_FW_INSTANCE=N)  a firmware alone, no layer 2/3
 #   stop | status         (OSMO_FW_INSTANCE=N)
+#   abonnes [N]                                 the HLR subscribers of instances 2..N (default 6)
 #   liste                                       the firmwares of $GSM_ROOT/firmware (board/, magnetite/)
 set -u
 S=osmo-instances
@@ -37,7 +38,7 @@ tuer()     { tmux kill-window -t "$S:$1" 2>/dev/null; true; }
 fenetre() {
     local w="$1"; shift
     mkdir -p "$LOGS"
-    local cmd; cmd="interface instance $(printf '%q ' "$@") 2>&1 | tee $(printf '%q' "$LOGS/$w.log")"
+    local cmd; cmd="${INST_ENV:+env $INST_ENV }interface instance $(printf '%q ' "$@") 2>&1 | tee $(printf '%q' "$LOGS/$w.log")"
     tuer "$w"
     if tmux has-session -t "$S" 2>/dev/null; then tmux new-window -d -t "$S" -n "$w" "$cmd"
     else tmux new-session -d -s "$S" -n "$w" "$cmd"; fi
@@ -50,9 +51,11 @@ args_arm() {
     [ -n "$mf" ] || return 0
     m="${mf%%/*}" f="${mf#*/}"
     if [ "$m" = magnetite ]; then
-        local src="$MAGNETITE/$f" img="/dev/shm/calypso$N/flash.img"
+        # the firmware writes its flash: a copy, OUTSIDE /dev/shm (the instance's own /dev/shm is
+        # another mount: a path there is not the host's)
+        local src="$MAGNETITE/$f" img="$LOGS/ms$N-flash.img"
         [ -f "$src" ] || rater "image flash absente : $src"
-        mkdir -p "/dev/shm/calypso$N" && cp "$src" "$img"   # the firmware writes its flash: a copy
+        mkdir -p "$LOGS" && cp "$src" "$img"
         printf '%s\n' -n -- -cpu ti925t -drive "if=pflash,file=$img,format=raw"
         return 0
     fi
@@ -68,9 +71,23 @@ demarrer() {   # N APP MODELE/FICHIER
     interface status >/dev/null 2>&1 || dire "interface ne tourne pas : sudo interface (ou « Demarrer le banc »)"
     local out; out="$(args_arm "$mf")" || exit 1
     [ -n "$out" ] && mapfile -t a <<< "$out"
-    case "$mf" in magnetite/*) ;; *) fenetre "ms$N-dsp" "$N" dspcon; sleep 2 ;; esac
+    INST_ENV=""
+    case "$mf" in magnetite/*)
+        # [2026-12-11] THE TI FIRMWARE (FreeCalypso Magnetite), as it registered on 2026-12-03
+        # (osmo-operator osmo-firmware-seul.sh, flash mode): its SIM is the instance's (IMSI +N-1,
+        # Ki byte 15 = N, subscriber created in the HLR by « interface instance N abonne »); the BSP
+        # follows the TI tasks (MS_MAGNETITE) and catches up with the BTS it falls behind at boot
+        # (CALYPSO_BSP_RATTRAPE); no ROM vocoder, no voice port (signalling only, in real time).
+        local sim; sim="$(interface instance "$N" abonne)" || dire "instance $N : abonne HLR non cree : le reseau refusera la SIM"
+        INST_ENV="MS_MAGNETITE=1 CALYPSO_BSP_RATTRAPE=1 CALYPSO_TI_VOCODEUR_OFF=1 CALYPSO_VSP=0 CALYPSO_LCD=c139${sim:+ CALYPSO_SIM_CFG=$sim}" ;;
+    esac
+    local rom="${DSPCON_ROM:-$HOME/.cache/dspcon/rom}" r=()
+    [ -d "$rom" ] && r=(-r "$rom")
+    fenetre "ms$N-dsp" "$N" dspcon "${r[@]}"
+    for _ in $(seq 30); do ss -lxH 2>/dev/null | grep -qw -- "/tmp/calypso_dsp$N.sock" && break; sleep 0.5; done
     fenetre "ms$N-arm" "$N" qosmocon "${a[@]}"
-    [ -n "$mf" ] && echo "$mf" | tr / ' ' > "/dev/shm/calypso$N/firmware" 2>/dev/null
+    [ -n "$mf" ] && echo "$mf" | tr / ' ' > "$LOGS/ms$N-firmware" 2>/dev/null
+    INST_ENV=""
     case "$app" in aucun|aucune|"") ;; *) sleep 3; fenetre "ms$N-l23" "$N" "$app" ;; esac
     dire "instance $N : ${mf:-layer1 du banc}${app:+, $app} (tmux attach -t $S ; journaux $LOGS/ms$N-*.log)"
 }
@@ -103,6 +120,9 @@ case "$v" in
              arreter "$N" >/dev/null; demarrer "$N" aucun "$1/$2" ;;
     stop)    N="${OSMO_FW_INSTANCE:-4}"; num "$N"; arreter "$N" ;;
     status)  N="${OSMO_FW_INSTANCE:-4}"; num "$N"; interface instance "$N"; fenetres | grep "^ms$N-" || true ;;
+    abonnes) # the HLR subscribers of instances 2..N (default 6), as osmo-operator's plan: interface instance N abonne
+             for n in $(seq $MIN "${1:-$MAX}"); do interface instance "$n" abonne >/dev/null || rater "instance $n : abonne non cree"; done
+             dire "abonnes des instances $MIN a ${1:-$MAX} dans le HLR" ;;
     liste)   # model, program, variant, path, launchable, note (the columns of osmo-firmware-seul.sh liste)
              for p in "$BOARDS"/*/*.highram.elf; do [ -f "$p" ] || continue
                  m="$(basename "$(dirname "$p")")"; a="$(basename "$p" .highram.elf)"
