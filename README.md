@@ -6,6 +6,9 @@ The bench's GTK windows, taken out of osmo-operator on 2026-12-06
 | file | what |
 |---|---|
 | `tools/osmo-ms-pont.py` | the bench window: the air (I/Q constellation), the network, the mobiles, the installation, the logs, Kconfig, tests, wiki |
+| `tools/osmo_gtk_fenetre.py` | the window itself (its bar, its pages, its ticks); `osmo-ms-pont.py` is only the command |
+| `tools/osmo_gtk_page_*.py` | one page each (a mixin of the window): coeur (Core, L23), mobile, firmware, reseau, kconfig, tests, notebooks, wiki, trunk, journaux, telephones, etat (Infos, Etat, Network Monitor), install |
+| `tools/osmo_gtk_{banc,procs,journaux,catalogues,markdown,infos,gmsk,air,migration}.py` | what the pages share: the bench's paths and tools, the processes and the root helper, the logs, the lists, Markdown/notebooks, the Infos text, the GMSK air, the page Air, `--migration` |
 | `tools/osmo_gtk_{style,nav,pilote,fft,trames}.py` | its modules (style, navigation, remote control, FFT, frames) |
 | `tools/osmo-gtk-presentation.py` | the presentation mode |
 | `tools/osmo-c123-gtk.py` | the emulated Motorola C123 (screen and keypad of qosmocon, `/dev/shm/calypso_lcd`) |

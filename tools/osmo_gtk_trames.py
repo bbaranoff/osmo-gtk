@@ -32,7 +32,7 @@ import urllib.parse
 
 import gi
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
+from gi.repository import GLib, Gtk, Pango  # noqa: E402
 
 import osmo_gtk_style as style  # noqa: E402
 
