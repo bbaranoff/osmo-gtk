@@ -210,8 +210,38 @@ def arbre(rel, *modules):
     return None
 
 
+# [2026-12-12] THE TOOLS ARE COMMANDS. operator-tools (operator-tool-<name>, pulled by operator-full) puts
+# every tool of the bench in /usr/bin: osmo-<name> (or <name> when it already says osmo), a two-line
+# launcher « exec [bash|python3] /opt/GSM/<module>/<path> "$@" » written by operator-tools/gen-debian.py.
+# outil() asks the PATH first and takes the file the launcher runs (the window runs it with bash or
+# python3, as before); the module trees only when the command is not installed.
+def commande(rel):
+    """The name of a tool in /usr/bin (operator-tools' rule)."""
+    n = re.sub(r"\.(py|sh|exp)$", "", os.path.basename(rel)).lower().replace("_", "-")
+    return n if "osmo" in n else "osmo-" + n
+
+
+def par_commande(rel):
+    """The file the command of rel runs, or None when it is not in the PATH."""
+    c = shutil.which(commande(rel))
+    if not c:
+        return None
+    try:
+        with open(c, errors="replace") as f:
+            texte = f.read(2000)
+    except OSError:
+        return None
+    if "operator-tools/gen-debian.py" in texte:
+        m = re.search(r'^exec (?:\S+ )?(/\S+) "\$@"$', texte, re.M)
+        return m.group(1) if m and os.path.exists(m.group(1)) else None
+    return c
+
+
 def outil(rel, *modules):
-    """Path of a tool (see arbre); missing everywhere: where its module will put it."""
+    """Path of a tool: its command (operator-tools), else see arbre; missing everywhere: where its module will put it."""
+    c = par_commande(rel)
+    if c:
+        return c
     d = arbre(rel, *modules)
     return os.path.join(d or (module(modules[0]) if modules else REPO), rel)
 
@@ -6194,7 +6224,10 @@ def rapport_migration():
     print("%-42s %-36s %-14s %s" % ("fonction", "outil", "module", "pris dans"))
     for nom, rel, mods in OUTILS:
         d = arbre(rel, *mods)
-        if d is None:
+        c = par_commande(rel)
+        if c:
+            ou = "commande %s : %s" % (commande(rel), c)
+        elif d is None:
             ou = "NULLE PART (%s)" % ("module %s non installe : apt install %s" % (mods[0], " ".join(
                 PAQUET_MODULE.get(m, "osmo-banc-" + m) for m in mods)) if mods else "pas migre, osmo-operator absent")
         elif d == REPO:

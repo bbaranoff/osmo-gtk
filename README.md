@@ -22,6 +22,9 @@ The bench's GTK windows, taken out of osmo-operator on 2026-12-06
   is taken from the module that now holds it (package `osmo-banc-<module>`, `/opt/GSM/<module>`), and
   from osmo-operator only while it is not migrated or its module is not installed.
   `osmo-gtk --migration` says, tool by tool, where it is taken from on this machine.
+  Since 2026-12-12 a tool is first taken from its command in `/usr/bin` (`osmo-<name>`, the package
+  `operator-tool-<name>` of [operator-tools](https://github.com/bbaranoff/operator-tools), which
+  operator-full and osmo-gtk pull): the window runs the file that command runs.
 - `osmo-operator`: the state from before the migration, driving osmo-operator (start.sh, launch.sh,
   tools/, kconfig/). osmo-operator clones this branch (Dockerfile, update.sh: `OSMO_GTK_REF`).
 
