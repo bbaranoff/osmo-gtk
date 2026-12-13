@@ -23,7 +23,7 @@ S=osmo-instances
 LOGS="${OSMO_ALL_DIR:-/tmp/osmo-all}"
 GSM_ROOT="${GSM_ROOT:-/opt/GSM}"
 BOARDS="$GSM_ROOT/firmware/board"
-MAGNETITE="$GSM_ROOT/firmware/magnetite"
+MAGNETITE="${FIRMWARE_MAGNETITE:-$GSM_ROOT/firmware/magnetite}"    # FreeCalypso Magnetite flash images (*.img)
 MIN=2 MAX=6
 
 dire()  { printf '[instances] %s\n' "$*"; }
@@ -78,8 +78,12 @@ demarrer() {   # N APP MODELE/FICHIER
         # Ki byte 15 = N, subscriber created in the HLR by « interface instance N abonne »); the BSP
         # follows the TI tasks (MS_MAGNETITE) and catches up with the BTS it falls behind at boot
         # (CALYPSO_BSP_RATTRAPE); no ROM vocoder, no voice port (signalling only, in real time).
+        # [2026-12-13] CALYPSO_TPU_DSP_EN_RELU, as osmo-firmware-seul.sh sets it: the TI layer 1 reads
+        # DSP_EN back in a loop after setting it; without it the firmware hangs there now and then
+        # (keypad dead, DSP at 0 instruction per frame, « Searching » for ever). Registered with it on
+        # the PPA bench (instance 2, LOCATION UPDATING ACCEPT, TMSI) one minute after the start.
         local sim; sim="$(interface instance "$N" abonne)" || dire "instance $N : abonne HLR non cree : le reseau refusera la SIM"
-        INST_ENV="MS_MAGNETITE=1 CALYPSO_BSP_RATTRAPE=1 CALYPSO_TI_VOCODEUR_OFF=1 CALYPSO_VSP=0 CALYPSO_LCD=c139${sim:+ CALYPSO_SIM_CFG=$sim}" ;;
+        INST_ENV="MS_MAGNETITE=1 CALYPSO_BSP_RATTRAPE=1 CALYPSO_TI_VOCODEUR_OFF=1 CALYPSO_VSP=0 CALYPSO_TPU_DSP_EN_RELU=1 CALYPSO_LCD=c139${sim:+ CALYPSO_SIM_CFG=$sim}" ;;
     esac
     local rom="${DSPCON_ROM:-$HOME/.cache/dspcon/rom}" r=()
     [ -d "$rom" ] && r=(-r "$rom")
