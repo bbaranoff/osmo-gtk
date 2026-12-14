@@ -1241,10 +1241,10 @@ class Page(Gtk.Box):
         self.b_pause = p
         self.schema.choisi_msg = self._choisi_msg
         self.b_retour = Gtk.Button(label="← Retour au telephone")
-        self.b_retour.set_no_show_all(True)
+        self.b_retour.set_sensitive(False)      # always there: the bar does not move when the close-up comes
         self.b_retour.connect("clicked", self._retour)
         barre.pack_start(self.b_retour, False, False, 0)
-        self.schema.zoome = lambda n: self.b_retour.show() if n else self.b_retour.hide()
+        self.schema.zoome = lambda n: self.b_retour.set_sensitive(bool(n))
         # [2026-12-14] THE INSTANCE, a drop-down: every phone of the bench has its own API RAM and
         # bus ring (/dev/shm, /dev/shm/calypsoN). With osmo-all, 1 is the osmocom firmware and 2 is
         # Magnetite - the only one that talks to its SIM.
@@ -1271,11 +1271,30 @@ class Page(Gtk.Box):
         s.set_size_request(220, -1)
         s.connect("value-changed", lambda w: setattr(self.schema, "vitesse", w.get_value()))
         barre.pack_start(s, False, False, 0)
+        # [2026-12-14] NOTHING MOVES: the bar, the sheet, the legend and the signals keep their place
+        # and their size whatever they show (a status that grows is cut, the legend scrolls in its box,
+        # the subtitle of a lesson is laid OVER the sheet, the signal panel is always there).
         self.l_etat = Gtk.Label(xalign=1)
-        barre.pack_end(self.l_etat, False, False, 0)
+        self.l_etat.set_ellipsize(3)            # Pango.EllipsizeMode.END
+        self.l_etat.set_width_chars(10)
+        barre.pack_end(self.l_etat, True, True, 0)
+        self.c_filtre.set_size_request(230, -1)
+        self.c_inst.set_size_request(230, -1)
         volet = Gtk.Paned()
         b.pack_start(volet, True, True, 0)
-        volet.pack1(self.schema, True, False)
+        self.l_sous = Gtk.Label(xalign=0.5, wrap=True)      # the subtitle of the gdb lesson, over the sheet
+        self.l_sous.set_justify(Gtk.Justification.CENTER)
+        self.l_sous.set_valign(Gtk.Align.END)
+        self.l_sous.set_halign(Gtk.Align.FILL)
+        self.l_sous.set_no_show_all(True)
+        self.l_sous.set_name("ic-sous-titre")
+        css = Gtk.CssProvider()
+        css.load_from_data(b"#ic-sous-titre { background-color: rgba(8, 10, 14, 0.88); color: #ffffff; padding: 14px 40px; }")
+        self.l_sous.get_style_context().add_provider(css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        dessus = Gtk.Overlay()
+        dessus.add(self.schema)
+        dessus.add_overlay(self.l_sous)
+        volet.pack1(dessus, True, False)
         self.liste = Gtk.ListStore(str, str, str)
         vue = Gtk.TreeView(model=self.liste)
         for i, nom in enumerate(("Adresse (ARM · DSP)", "Nom", "Valeur")):
@@ -1325,17 +1344,12 @@ class Page(Gtk.Box):
             "par seconde. <b>Sans le journal du bus</b> (banc lance sans <tt>osmo-all ... asm-logs</tt>) rien ne circule : "
             "les registres clignotent seulement, et la SIM, qui n a que ce journal, ne s allume pas. La voix (ecouteur, micro) "
             "n avance que sur un canal de parole.")
-        self.l_sous = Gtk.Label(xalign=0.5, wrap=True)      # the subtitle of the gdb lesson
-        self.l_sous.set_justify(Gtk.Justification.CENTER)
-        self.l_sous.set_margin_top(8)
-        self.l_sous.set_margin_bottom(8)
-        self.l_sous.set_margin_start(40)
-        self.l_sous.set_margin_end(40)
-        self.l_sous.set_no_show_all(True)
-        b.pack_start(self.l_sous, False, False, 0)
-        b.pack_start(self.l_aide, False, False, 0)
+        cadre = Gtk.ScrolledWindow()                        # the legend / the help of a chip: a box of fixed height
+        cadre.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        cadre.set_size_request(-1, 96)
+        cadre.add(self.l_aide)
+        b.pack_start(cadre, False, False, 0)
         b.pack_start(self.chrono, False, False, 0)
-        self.chrono.set_no_show_all(True)
         GLib.timeout_add(500, self._etat)
         # [2026-12-14] THE GDB FUNCTIONS (qosmo/tools/lighting.gdb, sourced by telnet 0 44444: lighting,
         # cours-sb): each event is a line of the file - rows to blink in order with the value gdb read,
@@ -1578,7 +1592,7 @@ class Page(Gtk.Box):
 
     def _retour(self, *_):
         self.schema.zoom = None
-        self.b_retour.hide()
+        self.b_retour.set_sensitive(False)
         self.schema.queue_draw()
 
     def _filtre_choisi(self, c):
