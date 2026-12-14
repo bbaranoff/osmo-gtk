@@ -822,7 +822,8 @@ class Schema(Gtk.DrawingArea):
         self.selection = None
         self.gdb = {}                           # row -> glow of the gdb functions (lighting.gdb)
         self.gdb_puces = set()                  # chips lit by the stage of the lesson being told
-        self.zoom, self.zoome = None, None      # the chip shown in close-up, and who to tell
+        self.zoom, self.zoome = None, None
+        self._k = None                          # (zoom, scale, centre x, centre y), kept between double clicks      # the chip shown in close-up, and who to tell
         self.bus = sources.bus
         self.eclat_puce, self.gel = {}, False
         self.vols = []                          # real messages in flight: [message, head distance, total, points, colour]
@@ -917,14 +918,21 @@ class Schema(Gtk.DrawingArea):
         return haut, tete
 
     def _echelle(self):
+        """[2026-12-14] THE SCALE CHANGES ONLY ON A DOUBLE CLICK: it is computed once (first drawing) and
+        at each double click (close-up, back), then kept - a pane that moves, a window that is resized,
+        a text that grows no longer rescale the sheet (it stays centred)."""
         w, h = self.get_allocated_width(), self.get_allocated_height()
-        z = PUCES.get(getattr(self, "zoom", None))
-        if z:                                   # [2026-12-14] close-up: the chip fills the sheet (double click)
-            zx, zy, zw, zh = z[2] - 30, z[3] - 30, z[4] + 60, z[5] + 60
-            k = min(w / zw, h / zh)
-            return k, (w - zw * k) / 2 - zx * k, (h - zh * k) / 2 - zy * k
-        k = min(w / LARGEUR, h / HAUTEUR)
-        return k, (w - LARGEUR * k) / 2, (h - HAUTEUR * k) / 2
+        if self._k is None or self._k[0] != self.zoom:
+            if w < 50 or h < 50:
+                return min(w / LARGEUR, h / HAUTEUR) or 1.0, 0, 0
+            z = PUCES.get(self.zoom)
+            if z:
+                zw, zh = z[4] + 60, z[5] + 60
+                self._k = (self.zoom, min(w / zw, h / zh), z[2] - 30 + zw / 2, z[3] - 30 + zh / 2)
+            else:
+                self._k = (None, min(w / LARGEUR, h / HAUTEUR), LARGEUR / 2, HAUTEUR / 2)
+        _z, k, cx, cy = self._k                 # the centre of what is shown stays in the middle
+        return k, w / 2 - cx * k, h / 2 - cy * k
 
     def _clic(self, _w, ev):
         k, ox, oy = self._echelle()
@@ -941,20 +949,15 @@ class Schema(Gtk.DrawingArea):
             if self.choisi_msg:
                 self.choisi_msg(mieux[1], True)
             return True
-        if self.zoom and ev.type == Gdk.EventType.DOUBLE_BUTTON_PRESS:     # a double click in the close-up: back
-            self.zoom = None
-            if self.zoome:
-                self.zoome(None)
-            self.queue_draw()
-            return True
         for n, (_t, _s, px, py, pw, ph, _c, _d) in PUCES.items():
             if px <= x <= px + pw and py <= y <= py + ph:
                 self.selection = n
                 self.choisi(n)
-                if ev.type == Gdk.EventType.DOUBLE_BUTTON_PRESS:    # close-up; a single click only highlights
-                    self.zoom = n
+                if ev.type == Gdk.EventType.DOUBLE_BUTTON_PRESS:    # only a double click ON A CHIP changes the zoom:
+                    self.zoom = None if self.zoom else n            # close-up, or back from it; a single click highlights
+                    self._k = None
                     if self.zoome:
-                        self.zoome(n)
+                        self.zoome(self.zoom)
                     self.queue_draw()
                 return True
         return False
@@ -1592,6 +1595,7 @@ class Page(Gtk.Box):
 
     def _retour(self, *_):
         self.schema.zoom = None
+        self.schema._k = None
         self.b_retour.set_sensitive(False)
         self.schema.queue_draw()
 
