@@ -379,22 +379,13 @@ class Fenetre(PageCoeur, PageInstall, PageFirmware, PageMobile, PageReseau, Page
         self.onglets.append_page(self._onglet_l23(), Gtk.Label(label="L23"))
         self.jx_page = self._onglet_journaux()
         self.onglets.append_page(self.jx_page, Gtk.Label(label="Journaux"))
-        # the web console (osmo-egprs-web) is no longer a web page inside the window: its
-        # frames, its decoding, its cells and its recorder are GTK widgets (osmo_gtk_trames.py)
-        # [2026-12-11] osmo-egprs-web is in no package of the PPA (only osmo-operator had it, in
-        # /opt/GSM/osmo-egprs-web): without its unit the start says so instead of a systemctl error
-        def egprs_web(apres):
-            if not any(os.path.exists(d + "/osmo-egprs-web.service") for d in ("/etc/systemd/system", "/lib/systemd/system",
-                                                                                "/usr/lib/systemd/system")):
-                self.ecrire("osmo-egprs-web (la console Trames/FFT, port 8080) n'est dans aucun paquet du PPA : "
-                            "elle vient de l'image osmo-operator. OSMO_GTK_WEB_URL : une autre console.\n")
-                apres()
-                return
-            self.lancer([], argv=["systemctl", "start", "osmo-egprs-web"], root=True, apres=lambda _rc: apres())
-        self.trames = PageTrames(self.WEB_URL, lancer_service=egprs_web)
+        # [2026-12-14] the frames and the spectra have their engine HERE (osmo_moteur.py): the web
+        # console osmo-egprs-web (port 8080) is no longer needed. The capture goes through the root
+        # helper of the window (a desktop user may not capture on lo).
+        self.trames = PageTrames(racine=lambda argv, ligne, fin: threading.Thread(
+            target=executer, args=(self.racine, argv, {}, "/", ligne, fin, True), daemon=True).start())
         self.onglets.append_page(self.trames, Gtk.Label(label="Trames"))
-        # [2026-12-03] the spectra of the console (its fft / spectres pages), in GTK too
-        self.fft = PageFft(self.WEB_URL, lancer_service=self.trames.lancer_service)
+        self.fft = PageFft()
         self.onglets.append_page(self.fft, Gtk.Label(label="FFT"))
         # [2026-12-03] the chips of the phone, their registers and what flows between them
         self.onglets.append_page(ic_gtk.Page(1, racine=lambda argv, ligne, fin: self.lancer(

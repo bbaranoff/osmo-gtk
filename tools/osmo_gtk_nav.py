@@ -67,7 +67,7 @@ RESUMES = {
     "Trames": "les trames du reseau en direct (GSMTAP, SCTP), leur decodage, l etat des cellules",
     "Journaux": "les journaux de la chaine, des demons et de la fenetre",
     "Puces": "le schema du telephone : chaque puce, ses registres et leurs adresses, les electrons en direct",
-    "FFT": "les spectres et waterfalls de l IQ du banc : air reconstruit (MS, BTS), entree du DSP, ecart",
+    "FFT": "le spectre des deux porteuses de la cellule, pris sur la radio que grgsm ecoute ; avec ou sans waterfall",
     "Kconfig": "la configuration du demarrage et du noyau",
     "Installation": "les etapes de install.sh et leur etat sur cette machine",
     "Tests": "rejeu DSP, ROM, TOA, banc-max, pytest, TTCN-3",

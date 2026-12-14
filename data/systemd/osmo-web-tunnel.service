@@ -1,0 +1,13 @@
+[Unit]
+Description=Reverse ssh tunnel: 127.0.0.1:8089 of the web server (SERVEUR) -> osmo-web-public here
+After=network-online.target osmo-web-public.service
+Wants=network-online.target
+
+[Service]
+User=nirvana
+ExecStart=/usr/bin/ssh -N -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -R 127.0.0.1:8089:127.0.0.1:8089 UTILISATEUR@SERVEUR
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

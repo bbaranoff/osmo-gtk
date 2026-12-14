@@ -1,0 +1,327 @@
+#!/usr/bin/env python3
+"""osmo-web - osmo-gtk in a browser: the same engine (osmo_moteur.py), served over HTTP.
+
+    sudo osmo-web [--port 8080] [--bind 127.0.0.1] [--hote NOM] [--lecture]
+
+    --hote NOM   a name the pages are served under, behind a reverse proxy (c54x.org): the Host
+                 the proxy keeps (ProxyPreserveHost) is then accepted
+    --lecture    read only, for an instance reached from outside: no start / stop of the bench,
+                 and the VTY takes « show ... » commands only
+
+Pages: Vue d ensemble (the steps of the bench, the daemons of the core, start / stop), Trames
+(live capture, decoding, bytes, cells, A5, IQ slice recorder), Spectres (the two carriers of the
+cell on the radio grgsm listens to, with or without waterfall), Coeur de reseau (VTY console of a
+daemon or of the mobile), Journaux, Machine et services.
+
+It replaces osmo-egprs-web (a Node server): nothing but the Python standard library, numpy for the
+spectra. The capture (tshark on lo) and the start of the bench need root: run it with sudo.
+
+IT GIVES A VTY AND THE START OF THE BENCH TO WHOEVER REACHES IT: it listens on 127.0.0.1 unless
+--bind says otherwise, refuses a Host it does not serve (DNS rebinding) and a POST that comes from
+another site. There is no password: do not --bind it to a network you do not trust.
+"""
+import argparse
+import json
+import os
+import queue
+import re
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+ICI = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, ICI)
+import osmo_moteur as moteur  # noqa: E402
+from osmo_gtk_banc import CORE, profil_ppa  # noqa: E402
+from osmo_gtk_procs import pid_de, pid_proc, port_mobile  # noqa: E402
+
+PAGE = os.path.join(ICI, "osmo-web.html")
+ETAPES = (("dsp", "DSP C54x (c54x_exe)"), ("qemu", "ARM Calypso (QEMU)"), ("osmocon", "osmocon (L1CTL)"),
+          ("mobile", "mobile (couche 2/3)"), ("pont", "pont (BTS <-> DSP)"))
+
+
+# ── the events of the engine, to every browser (Server-Sent Events) ──────────
+class Diffusion:
+    def __init__(self):
+        self.files = set()
+        self.verrou = threading.Lock()
+        self.trames = moteur.Trames(self.envoyer, ident="web-%d" % os.getpid())
+        self.reseau = moteur.Reseau(self.envoyer, port_mobile())
+        self.rec = moteur.Enregistreur(self.envoyer, self.reseau)
+        self.voulue = True                  # the capture runs while somebody watches, unless stopped
+
+    def envoyer(self, t, d):
+        m = "data: %s\n\n" % json.dumps({"type": t, "data": d})
+        with self.verrou:
+            for q in list(self.files):
+                try:
+                    q.put_nowait(m)
+                except queue.Full:          # a browser that no longer reads: it loses frames, not us
+                    pass
+
+    def entrer(self):
+        q = queue.Queue(4000)
+        with self.verrou:
+            self.files.add(q)
+            premier = len(self.files) == 1
+        if premier:
+            self.reseau.suivre()
+            if self.voulue:
+                self.trames.demarrer()
+        q.put("data: %s\n\n" % json.dumps({"type": "init", "data": dict(
+            self.reseau.etat(), a5=self.reseau.a5(), capture=self.trames.active, rec=self.rec.etat())}))
+        return q
+
+    def sortir(self, q):
+        with self.verrou:
+            self.files.discard(q)
+            dernier = not self.files
+        if dernier:                         # nobody watches: nothing is captured behind their back
+            self.trames.arreter()
+            self.reseau.arreter()
+
+    def commande(self, d):
+        t = d.get("type")
+        if t == "tshark_start":
+            self.voulue = True
+            self.trames.demarrer()
+        elif t == "tshark_stop":
+            self.voulue = False
+            self.trames.arreter()
+        elif t == "packet_dissect_request":
+            self.trames.decoder(int(d.get("frameNum") or 0))
+        elif t == "packet_hex_request":
+            self.trames.octets(int(d.get("frameNum") or 0))
+        elif t == "poll":
+            threading.Thread(target=self.reseau.sonder, daemon=True).start()
+        elif t == "record_start":
+            self.rec.demarrer(d.get("source") or "sdcch", d.get("m"), d.get("t"), d.get("kc"))
+        elif t == "record_stop":
+            self.rec.arreter()
+        else:
+            return {"erreur": "commande inconnue : %s" % t}
+        return {"ok": True}
+
+
+DIFFUSION = None
+LECTURE = False
+BANC = {"proc": None, "sortie": [], "quoi": ""}
+
+
+def etat_du_banc():
+    return {"etapes": [{"id": n, "nom": d, "pid": pid_de(n)} for n, d in ETAPES],
+            "coeur": [{"nom": n, "proc": p, "vty": port, "vivant": bool(pid_proc(p))} for n, p, port in CORE],
+            "mobile_vty": port_mobile(), "profil": profil_ppa(), "root": os.geteuid() == 0, "lecture": LECTURE,
+            "banc": {"quoi": BANC["quoi"], "en_cours": BANC["proc"] is not None and BANC["proc"].poll() is None,
+                     "sortie": "".join(BANC["sortie"][-200:])}}
+
+
+def banc(action):
+    """osmo-all <profile> / osmo-all stop, its output kept for the page."""
+    if LECTURE:
+        return {"erreur": "cette instance est en lecture seule (--lecture)"}
+    if os.geteuid() != 0:
+        return {"erreur": "osmo-web ne tourne pas en root : sudo osmo-web"}
+    if BANC["proc"] is not None and BANC["proc"].poll() is None:
+        return {"erreur": "« %s » est deja en cours" % BANC["quoi"]}
+    argv = ["osmo-all"] + (["stop"] if action == "arreter" else profil_ppa())
+    try:
+        p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             text=True, errors="replace", start_new_session=True, env=dict(os.environ, NO_COLOR="1"))
+    except OSError as e:
+        return {"erreur": "%s : %s" % (argv[0], e.strerror)}
+    BANC.update(proc=p, quoi=" ".join(argv), sortie=["$ %s\n" % " ".join(argv)])
+
+    def lire():
+        for l in p.stdout:
+            BANC["sortie"].append(re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", l))
+        BANC["sortie"].append("[fin, code %s]\n" % p.wait())
+    threading.Thread(target=lire, daemon=True).start()
+    return {"ok": True}
+
+
+def journaux():
+    """(group, name, kind, target, hint) of osmo-gtk; its module draws with GTK, so it may be absent."""
+    try:
+        from osmo_gtk_journaux import lire_journal, sources_journaux
+        return [s for s in sources_journaux() if s[2] != "fenetre"], lire_journal
+    except Exception as e:                  # no GTK on a headless machine: the page says so
+        return [], lambda *_: ("les journaux demandent les modules de osmo-gtk (%s)\n" % e, "")
+
+
+class Requete(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "osmo-web"
+
+    def log_message(self, *_a):
+        pass
+
+    def _hote_ok(self):
+        h = (self.headers.get("Host") or "").lower()
+        if h not in self.server.hotes:
+            self._json({"erreur": "hote refuse"}, 403)
+            return False
+        if self.command == "POST":          # a page of another site must not drive the bench
+            o = self.headers.get("Origin")
+            if o and urlparse(o).netloc.lower() != h:
+                self._json({"erreur": "origine refusee"}, 403)
+                return False
+        return True
+
+    def _json(self, d, code=200):
+        b = json.dumps(d).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def do_GET(self):
+        if not self._hote_ok():
+            return
+        u = urlparse(self.path)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        if u.path in ("/", "/index.html"):
+            try:
+                with open(PAGE, "rb") as f:
+                    b = f.read()
+            except OSError as e:
+                return self._json({"erreur": "%s : %s" % (PAGE, e.strerror)}, 500)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+        elif u.path == "/api/evenements":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            f = DIFFUSION.entrer()
+            try:
+                while True:
+                    try:
+                        m = f.get(timeout=15)
+                    except queue.Empty:
+                        m = ": vivant\n\n"
+                    self.wfile.write(m.encode())
+                    self.wfile.flush()
+            except OSError:
+                pass
+            finally:
+                DIFFUSION.sortir(f)
+        elif u.path == "/api/etat":
+            self._json(etat_du_banc())
+        elif u.path == "/api/spectres":
+            try:
+                s = moteur.spectres()
+            except ImportError:
+                return self._json({"erreur": "numpy manque : sudo apt install python3-numpy"})
+            self.server.spectres_vus = time.time()
+            self._json({"sources": s.sources(), "psd": {k: s.psd(k) for k in ("dl", "ul")}})
+        elif u.path == "/api/journaux":
+            self._json([{"i": i, "groupe": g, "nom": n, "absent": a} for i, (g, n, _k, _c, a) in enumerate(journaux()[0])])
+        elif u.path == "/api/journal":
+            S, lire = journaux()
+            try:
+                _g, _n, kind, cible, absent = S[int(q.get("i", "-1"))]
+            except (ValueError, IndexError):
+                return self._json({"erreur": "journal inconnu"}, 404)
+            txt, source = lire(kind, cible, 600)
+            self._json({"texte": re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", txt) if txt is not None else "(%s)\n" % absent,
+                        "source": source})
+        elif u.path == "/api/infos":
+            from osmo_gtk_infos import infos_texte
+            self._json({"texte": infos_texte()})
+        else:
+            self._json({"erreur": "inconnu"}, 404)
+
+    def do_POST(self):
+        if not self._hote_ok():
+            return
+        try:
+            d = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 65536)) or b"{}")
+        except ValueError:
+            return self._json({"erreur": "JSON attendu"}, 400)
+        u = urlparse(self.path).path
+        if u == "/api/commande":
+            self._json(DIFFUSION.commande(d))
+        elif u == "/api/vty":
+            # only the VTY of the daemons of the bench and of its mobile: not a telnet to anywhere
+            ports = {p for _n, _p, p in CORE if p} | {port_mobile()}
+            try:
+                port = int(d.get("port"))
+            except (TypeError, ValueError):
+                port = 0
+            if port not in ports:
+                return self._json({"erreur": "port VTY inconnu"}, 400)
+            cmd = str(d.get("cmd") or "").strip()[:400]
+            if LECTURE and not re.match(r"show\s", cmd):
+                return self._json({"texte": "lecture seule : seules les commandes « show ... » passent\n"})
+            r = moteur.vty(port, [cmd]) if cmd else ""
+            self._json({"texte": r if r is not None else "VTY %d : pas de reponse (le demon tourne-t-il ?)\n" % port})
+        elif u == "/api/banc":
+            self._json(banc(d.get("action")))
+        else:
+            self._json({"erreur": "inconnu"}, 404)
+
+
+def main():
+    global DIFFUSION, LECTURE
+    ap = argparse.ArgumentParser(description="osmo-gtk dans un navigateur")
+    ap.add_argument("--port", type=int, default=int(os.environ.get("OSMO_WEB_PORT", "8080")))
+    ap.add_argument("--bind", default="127.0.0.1", help="adresse d ecoute (defaut 127.0.0.1 ; pas de mot de passe)")
+    ap.add_argument("--hote", action="append", default=[], help="nom servi derriere un proxy inverse (c54x.org)")
+    ap.add_argument("--lecture", action="store_true", help="lecture seule : ni demarrage / arret du banc, VTY « show » seulement")
+    a = ap.parse_args()
+    LECTURE = a.lecture
+    DIFFUSION = Diffusion()
+    try:
+        srv = ThreadingHTTPServer((a.bind, a.port), Requete)
+    except OSError as e:
+        sys.exit("osmo-web : %s:%d : %s" % (a.bind, a.port, e.strerror))
+    srv.daemon_threads = True
+    srv.hotes = {"%s:%d" % (h, a.port) for h in {a.bind, "127.0.0.1", "localhost"} if h not in ("0.0.0.0", "")}
+    if a.bind in ("0.0.0.0", ""):           # every address of the machine
+        import socket
+        try:
+            srv.hotes |= {"%s:%d" % (i[4][0], a.port) for i in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)}
+            srv.hotes.add("%s:%d" % (socket.gethostname().lower(), a.port))
+        except OSError:
+            pass
+    srv.hotes |= {h.lower() for h in a.hote}
+    srv.spectres_vus = 0.0
+
+    def veille():                           # nobody asks for spectra any more: leave the radio
+        while True:
+            time.sleep(3)
+            if srv.spectres_vus and time.time() - srv.spectres_vus > 5:
+                srv.spectres_vus = 0.0
+                try:
+                    moteur.spectres().fermer()
+                except ImportError:
+                    pass
+    threading.Thread(target=veille, daemon=True).start()
+    print("osmo-web : http://%s:%d/%s" % ("127.0.0.1" if a.bind in ("0.0.0.0", "") else a.bind, a.port,
+                                          "" if os.geteuid() == 0 else "   (pas root : ni capture ni demarrage du banc ; sudo osmo-web)"),
+          flush=True)
+    import signal
+    signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))     # « kill » cleans up too
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        DIFFUSION.trames.fermer()
+        time.sleep(0.3)                     # the removal of the pcap is a command: let it run
+
+
+if __name__ == "__main__":
+    main()

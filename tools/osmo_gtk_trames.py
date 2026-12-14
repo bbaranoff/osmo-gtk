@@ -1,40 +1,27 @@
 # osmo_gtk_trames.py - the page "Trames" of osmo-gtk (tools/osmo-ms-pont.py):
-# what the web console (osmo-egprs-web) shows, in GTK widgets.
+# the frames of the network, live, in GTK widgets.
 #
-# The former tab "Console web" put the web page as it is inside the window
-# (WebKit): a second interface in the first one, with its own menus, its own
-# VTY, its own colours. This page keeps the ENGINE of the console - its capture
-# (tshark on GSMTAP udp/4729 and SCTP), its dissection on demand, its view of the
-# cells, its IQ recorder - and draws it with the widgets of the window:
+# The frames (tshark on GSMTAP udp/4729 and SCTP), their decoding on demand, the view of the
+# cells, the IQ slice recorder, drawn with the widgets of the window:
 #
 #   - the frames, live, in a table one can filter (text, direction, protocol);
 #   - the frame selected: its decoding as a tree, and its bytes;
-#   - "Cellules et mobiles": the BTS and the subscribers the console polls;
-#   - "Enregistrer l IQ": the slice recorder (the commands to decode it);
-#   - "Pages du navigateur": spectra, FFT, configuration - what has no GTK twin.
-# The VTY consoles of the web page are not copied: the tab Core has them.
+#   - "Cellules et mobiles": the BTS of the BSC and the subscribers of the MSC;
+#   - "Enregistrer l IQ": the slice recorder (the commands to decode it).
 #
-# It talks to the server of the console over ITS WebSocket (ws://127.0.0.1:8080/,
-# OSMO_GTK_WEB_URL), the same messages as web/index.html: tshark_start/stop,
-# packet, packet_dissect_request, packet_hex_request, record_start/stop, poll.
-# The WebSocket client below is the standard library only (RFC 6455, text
-# frames), so that the page needs no more package than the window.
-import base64
+# [2026-12-14] The engine is no longer a separate server (osmo-egprs-web, port 8080): it is
+# osmo_moteur.py, in this process. The capture needs root (tshark on lo): it goes through the
+# root helper of the window (`racine`), like every other root action.
 import collections
-import json
-import os
-import socket
-import struct
-import subprocess
 import threading
 import time
-import urllib.parse
 
 import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gtk, Pango  # noqa: E402
 
 import osmo_gtk_style as style  # noqa: E402
+import osmo_moteur as moteur  # noqa: E402
 
 try:
     from osmo_gtk_nav import section
@@ -45,229 +32,55 @@ except ImportError:                                # the module alone (tests)
         return e
 
 MAX_TRAMES = 4000               # rows kept in the table (the oldest go)
-PAGES_WEB = (("Spectres", "spectres.html"), ("FFT", "fft.html"), ("FFT (difference)", "fft_diff.html"),
-             ("Configuration", "conf.html"), ("Infos", "info.html"), ("Tutoriel", "tutorial.html"),
-             ("La console complete", ""))
 COULEURS = {"UL": style.tm("#e5a50a"), "DL": style.tm("#3584e4")}
 
 
-class ClientWs(threading.Thread):
-    """The WebSocket of the console: one thread, text frames, reconnects by itself.
-    `recu(dict)` and `etat(bool, texte)` are called in the GTK thread."""
+class Lien:
+    """The engine (osmo_moteur.py) behind the messages of the page: envoyer({"type": ...}) in, and
+    `recu({"type", "data"})` called in the GTK thread for each event of the engine."""
 
-    def __init__(self, url, recu, etat):
-        super().__init__(daemon=True)
-        u = urllib.parse.urlparse(url)
-        self.hote, self.port = u.hostname or "127.0.0.1", u.port or 80
+    def __init__(self, recu, etat, racine=None):
         self.recu, self.etat = recu, etat
-        self.sock = None
-        self.verrou = threading.Lock()
-        self.vivant = True
-
-    def envoyer(self, d):
-        s = self.sock
-        if s is None:
-            return False
-        charge = json.dumps(d).encode()
-        n = len(charge)
-        tete = bytes([0x81])                        # FIN + text
-        if n < 126:
-            tete += bytes([0x80 | n])
-        elif n < 65536:
-            tete += bytes([0x80 | 126]) + struct.pack(">H", n)
-        else:
-            tete += bytes([0x80 | 127]) + struct.pack(">Q", n)
-        masque = os.urandom(4)
-        corps = bytes(b ^ masque[i & 3] for i, b in enumerate(charge))
-        try:
-            with self.verrou:
-                s.sendall(tete + masque + corps)
-            return True
-        except OSError:
-            return False
-
-    def fermer(self):
-        self.vivant = False
-        s = self.sock
-        if s is not None:
-            try:
-                s.close()
-            except OSError:
-                pass
-
-    def _lire(self, s, n):
-        b = b""
-        while len(b) < n:
-            c = s.recv(n - len(b))
-            if not c:
-                raise OSError("connexion fermee")
-            b += c
-        return b
-
-    def _session(self):
-        s = socket.create_connection((self.hote, self.port), timeout=5)
-        cle = base64.b64encode(os.urandom(16)).decode()
-        s.sendall(("GET / HTTP/1.1\r\nHost: %s:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-                   "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n" % (self.hote, self.port, cle)).encode())
-        tete = b""
-        while b"\r\n\r\n" not in tete:
-            c = s.recv(1)
-            if not c:
-                raise OSError("pas de reponse")
-            tete += c
-            if len(tete) > 8192:
-                raise OSError("reponse trop longue")
-        if b" 101 " not in tete.split(b"\r\n", 1)[0]:
-            raise OSError(tete.split(b"\r\n", 1)[0].decode("latin1"))
-        s.settimeout(None)
-        self.sock = s
-        GLib.idle_add(self.etat, True, "%s:%d" % (self.hote, self.port))
-        morceaux = b""
-        while self.vivant:
-            b0, b1 = self._lire(s, 2)
-            n = b1 & 0x7f
-            if n == 126:
-                n = struct.unpack(">H", self._lire(s, 2))[0]
-            elif n == 127:
-                n = struct.unpack(">Q", self._lire(s, 8))[0]
-            masque = self._lire(s, 4) if b1 & 0x80 else None
-            charge = self._lire(s, n)
-            if masque:
-                charge = bytes(b ^ masque[i & 3] for i, b in enumerate(charge))
-            op = b0 & 0x0f
-            if op == 0x8:                               # close
-                return
-            if op == 0x9:                               # ping -> pong
-                with self.verrou:
-                    s.sendall(bytes([0x8a, 0x80 | len(charge)]) + b"\0\0\0\0" + charge if len(charge) < 126
-                              else bytes([0x8a, 0x80]) + b"\0\0\0\0")
-                continue
-            if op in (0x1, 0x0):
-                morceaux += charge
-                if b0 & 0x80:
-                    try:
-                        d = json.loads(morceaux.decode("utf-8", "replace"))
-                    except ValueError:
-                        d = None
-                    morceaux = b""
-                    if isinstance(d, dict):
-                        GLib.idle_add(self.recu, d)
-
-    def run(self):
-        while self.vivant:
-            try:
-                self._session()
-                raison = "deconnecte"
-            except OSError as e:
-                raison = str(e)
-            self.sock = None
-            if self.vivant:
-                GLib.idle_add(self.etat, False, raison)
-                time.sleep(3)
-
-
-class Locale:
-    """[2026-12-14] THE FRAMES WITHOUT THE CONSOLE (osmo-egprs-web is in no package: the page stayed
-    empty). The same messages as the WebSocket, served here by tshark: the capture (GSMTAP udp/4729
-    and SCTP on lo) into a file, one line per frame; the decoding and the bytes of a frame are read
-    back from that file on demand."""
-    CANAUX = {1: "BCCH", 2: "CCCH", 3: "RACH", 4: "AGCH", 5: "PCH", 6: "SDCCH", 7: "SDCCH/4", 8: "SDCCH/8",
-              9: "TCH/F", 10: "TCH/H", 11: "PACCH", 12: "CBCH", 13: "PDTCH", 14: "PTCCH"}
-    CHAMPS = ("frame.number", "frame.time_epoch", "gsmtap.uplink", "gsmtap.chan_type", "gsmtap.arfcn", "gsmtap.ts",
-              "gsmtap.frame_nr", "sctp.srcport", "sctp.dstport", "_ws.col.Protocol", "_ws.col.Info")
-
-    def __init__(self, recu, etat):
-        self.recu, self.etat = recu, etat
-        self.proc = None
-        self.fichier = "/var/tmp/osmo-gtk-trames-%d.pcapng" % os.getpid()
+        sur = lambda t, d: GLib.idle_add(self.recu, {"type": t, "data": d})     # noqa: E731
+        self.trames = moteur.Trames(sur, racine)
+        self.reseau = moteur.Reseau(sur)
+        self.rec = moteur.Enregistreur(sur, self.reseau)
 
     def start(self):
-        GLib.idle_add(self.etat, True, "absente : capture locale (tshark)")
-        GLib.idle_add(self.recu, {"type": "init", "data": {}})
+        GLib.idle_add(self.etat, True, "")
+        GLib.idle_add(self.recu, {"type": "init", "data": dict(self.reseau.etat(), a5=self.reseau.a5())})
+        self.reseau.suivre()
 
     def envoyer(self, d):
         t = d.get("type")
         if t == "tshark_start":
-            threading.Thread(target=self._capturer, daemon=True).start()
+            threading.Thread(target=self.trames.demarrer, daemon=True).start()
         elif t == "tshark_stop":
-            self._arreter()
-            GLib.idle_add(self.recu, {"type": "tshark_stopped"})
-        elif t in ("packet_dissect_request", "packet_hex_request"):
-            threading.Thread(target=self._relire, args=(t, int(d.get("frameNum") or 0)), daemon=True).start()
+            self.trames.arreter()
+        elif t == "packet_dissect_request":
+            self.trames.decoder(int(d.get("frameNum") or 0))
+        elif t == "packet_hex_request":
+            self.trames.octets(int(d.get("frameNum") or 0))
+        elif t == "poll":
+            threading.Thread(target=self.reseau.sonder, daemon=True).start()
+        elif t == "record_start":
+            self.rec.demarrer(d.get("source") or "sdcch", d.get("m"), d.get("t"), d.get("kc"))
+        elif t == "record_stop":
+            self.rec.arreter()
         return True
-
-    def _arreter(self):
-        p, self.proc = self.proc, None
-        if p and p.poll() is None:
-            p.terminate()
 
     def fermer(self):
-        self._arreter()
-        try:
-            os.unlink(self.fichier)
-        except OSError:
-            pass
-
-    def _capturer(self):
-        self._arreter()
-        cmd = ["tshark", "-l", "-n", "-i", "lo", "-f", "udp port 4729 or sctp", "-w", self.fichier, "-P",
-               "-T", "fields", "-E", "separator=/t", "-E", "occurrence=f"]
-        for c in self.CHAMPS:
-            cmd += ["-e", c]
-        try:
-            p = self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
-        except OSError as e:
-            GLib.idle_add(self.recu, {"type": "tshark_error", "data": {"msg": "tshark : %s" % e.strerror}})
-            return
-        for l in p.stdout:
-            c = l.rstrip("\n").split("\t")
-            if len(c) < len(self.CHAMPS) or not c[0].isdigit():
-                continue
-            gsmtap = c[2] != ""
-            d = {"frameNum": int(c[0]), "ts": float(c[1] or 0), "protocol": c[9], "info": c[10]}
-            if gsmtap:
-                d.update(direction="UL" if c[2] in ("1", "True") else "DL", arfcn=c[4], timeslot=c[5], fn=c[6],
-                         channel=self.CANAUX.get(int(c[3]) & 0x7f if c[3].isdigit() else -1, c[3]))
-            else:
-                d["sctpPorts"] = "%s > %s" % (c[7], c[8]) if c[7] else ""
-            GLib.idle_add(self.recu, {"type": "packet", "data": d})
-        if self.proc is p:                              # it ended by itself: say why
-            err = (p.stderr.read() or "").strip().split("\n")
-            self.proc = None
-            GLib.idle_add(self.recu, {"type": "tshark_error", "data": {"msg": err[-1] if err and err[-1] else "tshark s est arrete"}})
-
-    def _relire(self, t, num):
-        base = ["tshark", "-n", "-r", self.fichier, "-Y", "frame.number==%d" % num]
-        try:
-            if t == "packet_hex_request":
-                out = subprocess.run(base + ["-x"], capture_output=True, text=True, errors="replace", timeout=30).stdout
-                GLib.idle_add(self.recu, {"type": "packet_hex", "data": {"frameNum": num, "hex": out.strip("\n")}})
-            else:
-                out = subprocess.run(base + ["-T", "json"], capture_output=True, text=True, errors="replace", timeout=30).stdout
-                j = json.loads(out or "[]")
-                couches = j[0]["_source"]["layers"] if j else None
-                GLib.idle_add(self.recu, {"type": "packet_dissect", "data": {"frameNum": num, "layers": couches}})
-        except (OSError, ValueError, KeyError, subprocess.SubprocessError):
-            GLib.idle_add(self.recu, {"type": "packet_dissect" if "dissect" in t else "packet_hex", "data": {"frameNum": num}})
-
-
-def console_la(url):
-    u = urllib.parse.urlparse(url)
-    try:
-        socket.create_connection((u.hostname or "127.0.0.1", u.port or 80), 0.4).close()
-        return True
-    except OSError:
-        return False
+        self.reseau.arreter()
+        self.trames.fermer()
 
 
 class PageTrames(Gtk.Box):
-    def __init__(self, url, lancer_service=None):
-        """`url`: http://hote:port/ of the console. `lancer_service(apres)`: starts
-        osmo-egprs-web as root through the window, then calls apres()."""
+    def __init__(self, racine=None):
+        """`racine(argv, ligne, fin)`: runs argv as root, ligne(text) per output line, fin(code),
+        from a thread (the capture and the re-reading of a frame). None: as this user."""
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         self.set_border_width(6)
-        self.url = url if url.endswith("/") else url + "/"
-        self.lancer_service = lancer_service
+        self.racine = racine
         self.ws = None
         self.capture = False
         self.voulue = True                          # the capture runs unless the user stops it
@@ -281,7 +94,7 @@ class PageTrames(Gtk.Box):
         barre = Gtk.Box(spacing=6)
         self.pack_start(barre, False, False, 0)
         self.b_cap = Gtk.Button(label="Capturer")
-        self.b_cap.set_tooltip_text("demarre / arrete la capture de la console (tshark : GSMTAP udp/4729, SCTP)")
+        self.b_cap.set_tooltip_text("demarre / arrete la capture (tshark : GSMTAP udp/4729, SCTP)")
         self.b_cap.connect("clicked", self._basculer)
         barre.pack_start(self.b_cap, False, False, 0)
         self.b_suivre = Gtk.ToggleButton(label="Suivre")
@@ -314,14 +127,11 @@ class PageTrames(Gtk.Box):
         self.l_etat.set_use_markup(True)
         barre.pack_end(self.l_etat, False, False, 4)
 
-        # the console does not answer: say it, and offer to start it
+        # the capture failed: say why
         self.info = Gtk.InfoBar()
         self.info.set_message_type(Gtk.MessageType.WARNING)
         self.l_info = Gtk.Label(xalign=0)
         self.info.get_content_area().add(self.l_info)
-        if lancer_service:
-            self.info.add_button("Demarrer la console", 1)
-            self.info.connect("response", lambda *_: self.lancer_service(self.connecter))
         self.info.set_no_show_all(True)
         self.pack_start(self.info, False, False, 0)
 
@@ -411,7 +221,8 @@ class PageTrames(Gtk.Box):
         vert = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL)
         vert.pack1(sw, True, False)
         vert.pack2(bd, True, False)
-        vert.set_position(330)
+        # [2026-12-14] the frames take the larger part (they are what one follows), the decoding the rest
+        self.vert = vert
 
         # ── the side: cells, recorder, browser pages (each one folds) ────────
         cote = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -420,7 +231,7 @@ class PageTrames(Gtk.Box):
         self.l_cellules.set_use_markup(True)
         self.l_cellules.set_selectable(True)
         self.l_cellules.set_line_wrap(True)
-        self.l_cellules.set_markup("<i>en attente de la console</i>")
+        self.l_cellules.set_markup("<i>en attente du coeur de reseau</i>")
         bc = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         bc.pack_start(self.l_cellules, False, False, 0)
         b = Gtk.Button(label="Actualiser")
@@ -451,18 +262,6 @@ class PageTrames(Gtk.Box):
         br.pack_start(sr, True, True, 0)
         cote.pack_start(section("Enregistrer l IQ", br, ouvert=False, cle="trames-rec"), False, False, 0)
 
-        bp = Gtk.FlowBox()
-        bp.set_selection_mode(Gtk.SelectionMode.NONE)
-        bp.set_max_children_per_line(2)
-        for nom, page in PAGES_WEB:
-            b = Gtk.Button(label=nom)
-            b.set_tooltip_text(self.url + page)
-            b.connect("clicked", lambda _b, p=page: subprocess.Popen(["xdg-open", self.url + p],
-                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
-            bp.add(b)
-        cote.pack_start(section("Pages du navigateur", bp, ouvert=False, cle="trames-pages",
-                                resume="spectres, FFT, configuration : sans equivalent GTK, elles s ouvrent dans le navigateur"),
-                        False, False, 0)
         sc = Gtk.ScrolledWindow()
         sc.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         sc.add(cote)
@@ -481,33 +280,27 @@ class PageTrames(Gtk.Box):
         if not self._taille_faite and alloc.width > 600:
             self._taille_faite = True
             self.horiz.set_position(alloc.width - 310)
+            self.vert.set_position(int(alloc.height * 0.64))
 
     # ── the link ─────────────────────────────────────────────────────────────
     def connecter(self, *_):
-        """Called at the first visit of the page (and after the service start)."""
+        """Called at the first visit of the page."""
         if self.ws is None:
-            import shutil
-            if not console_la(self.url) and shutil.which("tshark"):
-                self.ws = Locale(self._recu, self._etat)        # no console: the capture is made here
-                self.connect("destroy", lambda *_: self.ws.fermer())
-            else:
-                self.ws = ClientWs(self.url, self._recu, self._etat)
+            self.ws = Lien(self._recu, self._etat, self.racine)
+            self.connect("destroy", lambda *_: self.ws.fermer())
             self.ws.start()
         return False
 
     def _etat(self, ok, texte):
         if ok:
             self.info.hide()
-            self.l_etat.set_markup(style.tm('<span foreground="#50FA7B">● console %s</span>') % GLib.markup_escape_text(texte))
+            self.l_etat.set_markup("")
         else:
-            self.capture = False
-            self.b_cap.set_label("Capturer")
-            self.l_etat.set_markup(style.tm('<span foreground="#FF5555">● console absente</span>'))
-            self.l_info.set_text("La console web (osmo-egprs-web, %s) ne repond pas : %s. "
-                                 "Cette page lit ses trames." % (self.url, texte))
+            self._capture(False)
+            self.l_etat.set_markup(style.tm('<span foreground="#FF5555">● capture arretee</span>'))
+            self.l_info.set_text("La capture n a pas pu se faire : %s" % texte)
             self.info.show_all()
-        self.b_cap.set_sensitive(ok)
-        self.b_rec.set_sensitive(ok and not isinstance(self.ws, Locale))      # the IQ recorder is the console's
+            self.info.show()
         return False
 
     def _recu(self, m):
@@ -517,9 +310,7 @@ class PageTrames(Gtk.Box):
         elif t in ("init", "state"):
             self._cellules(d.get("operators") or {})
             if t == "init":
-                # the capture belongs to THIS connection (one tshark per client of the
-                # console; "tsharkActive" only says that somebody captures): start ours,
-                # unless the user stopped it before a reconnection
+                # the capture starts with the page, unless the user stopped it
                 if self.voulue and self.ws:
                     self.ws.envoyer({"type": "tshark_start"})
                 self._capture(self.voulue)
@@ -528,8 +319,8 @@ class PageTrames(Gtk.Box):
         elif t == "tshark_stopped":
             self._capture(False)
         elif t == "tshark_error":
-            self._capture(False)
-            self.l_detail.set_text("capture : %s" % d.get("msg", "erreur"))
+            self.voulue = False
+            self._etat(False, d.get("msg", "erreur"))
         elif t == "packet_dissect":
             self._dissection(d)
         elif t == "packet_hex":
@@ -552,6 +343,8 @@ class PageTrames(Gtk.Box):
     def _basculer(self, *_):
         if self.ws:
             self.voulue = not self.capture
+            if self.voulue:
+                self._etat(True, "")
             self.ws.envoyer({"type": "tshark_start" if self.voulue else "tshark_stop"})
             self._capture(self.voulue)
 
@@ -591,11 +384,9 @@ class PageTrames(Gtk.Box):
                 self.f_proto.append_text(proto)
             sens = str(p.get("direction") or "")
             op = str(p.get("opLabel") or "")
-            if "NaN" in op or op == "\u2014":           # a frame without ARFCN (the console computes NaN)
-                op = ""
             ts = float(p.get("ts") or 0)
             heure = time.strftime("%H:%M:%S", time.localtime(ts)) + ".%03d" % int((ts % 1) * 1000) if ts else ""
-            # the names the console gives to the message (LAPDm frame, RR / CC message) in
+            # the names the engine gives to the message (LAPDm frame, RR / CC message) in
             # front of tshark's Info column; its "RR 0x1a" for a type it has no name for is left out
             noms = [str(x) for x in (p.get("l2"), p.get("rr"), p.get("cc")) if x and " 0x" not in str(x)]
             info = "  ".join(noms + [str(p.get("info") or "")]).strip()
@@ -625,7 +416,7 @@ class PageTrames(Gtk.Box):
         self.l_detail.set_markup("trame <b>%d</b>  %s  %s" % (num, GLib.markup_escape_text(modele[it][4]),
                                                                GLib.markup_escape_text(modele[it][9])))
         self.arbre.clear()
-        self.arbre.append(None, ["decodage demande a la console (tshark)...", "", style.ENCRE_DOUCE, 400])
+        self.arbre.append(None, ["decodage (tshark)...", "", style.ENCRE_DOUCE, 400])
         self.hexa.get_buffer().set_text("")
         if self.ws:
             self.ws.envoyer({"type": "packet_dissect_request", "frameNum": num})

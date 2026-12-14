@@ -70,7 +70,7 @@ def infos_texte():
     s.append("SNR du banc : %s" % ("%g dB" % snr if snr is not None else "-"))
 
     titre("SERVICES")
-    unites = ["osmo-banc", "osmo-lte", "osmo-multi", "osmo-fft-snap", "osmo-egprs-web", "c54x-garde"] + \
+    unites = ["osmo-banc", "osmo-lte", "osmo-multi", "osmo-fft-snap", "c54x-garde"] + \
              [p for _n, p, _v in CORE]
     etats = _cmd(["systemctl", "is-active"] + unites).splitlines()
     for u, e in zip(unites, etats + [""] * len(unites)):

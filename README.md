@@ -51,3 +51,15 @@ The window drives the bench: it expects its neighbour repositories next to it or
 `osmo-operator` (`OSMO_OPERATOR_ROOT`: start.sh, tools, checks, kconfig, wiki),
 `operator` (`OPERATOR_ROOT`), `no_rf` (`NO_RF_ROOT`), `scripts` (`SCRIPTS_ROOT`),
 `addition` (`ADDITION_ROOT`).
+
+## osmo-web : la même chose dans un navigateur
+
+`sudo osmo-web` (port 8080, écoute sur 127.0.0.1) sert les pages Vue d'ensemble, Machine, Journaux,
+Spectres, Trames et Cœur de réseau dans un navigateur. Il partage son moteur avec la fenêtre
+(`tools/osmo_moteur.py` : capture tshark, décodage, cellules, A5, enregistreur IQ, spectres pris sur
+la radio de l'interface, celle que `grgsm` écoute). L'ancienne console `osmo-egprs-web` (Node, port
+8080) n'est plus nécessaire, ni pour la fenêtre ni pour le navigateur.
+
+Il n'a pas de mot de passe : `--bind` sur un réseau de confiance seulement. Derrière un proxy
+inverse : `--hote NOM` (le nom servi) et `--lecture` (ni démarrage ni arrêt du banc, VTY « show »
+seulement) ; `data/systemd/` contient les deux services d'une instance publiée par tunnel ssh.

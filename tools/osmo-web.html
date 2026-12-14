@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>osmo-web</title>
+<style>
+:root { --fond:#16181d; --panneau:#1e2128; --trait:#2c313a; --encre:#e6e8ec; --douce:#9aa3b2; --vert:#50fa7b;
+        --rouge:#ff5555; --jaune:#e5a50a; --bleu:#3584e4; --accent:#57c7ff; }
+* { box-sizing:border-box; }
+html, body { height:100%; margin:0; }
+body { background:var(--fond); color:var(--encre); font:14px/1.45 system-ui, sans-serif; display:flex; }
+nav { width:210px; flex:none; background:var(--panneau); border-right:1px solid var(--trait); padding:12px 0; overflow:auto; }
+nav h1 { font-size:16px; margin:0 16px 12px; }
+nav h2 { font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--douce); margin:14px 16px 4px; }
+nav button { display:block; width:100%; text-align:left; background:none; border:0; color:var(--encre); padding:7px 16px;
+             font:inherit; cursor:pointer; }
+nav button:hover { background:#262a33; }
+nav button.ici { background:#2a3340; box-shadow:inset 3px 0 var(--accent); }
+main { flex:1; min-width:0; display:flex; flex-direction:column; }
+section { display:none; flex:1; min-height:0; flex-direction:column; padding:14px 18px; gap:10px; }
+section.ici { display:flex; }
+section > header h2 { margin:0; font-size:18px; }
+section > header p { margin:2px 0 0; color:var(--douce); }
+.barre { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+button.b, select, input { background:#262a33; color:var(--encre); border:1px solid var(--trait); border-radius:5px;
+                          padding:5px 10px; font:inherit; }
+button.b { cursor:pointer; } button.b:hover { background:#303644; } button.b.on { background:#2f4a66; border-color:var(--accent); }
+.pousse { margin-left:auto; color:var(--douce); }
+.mono, pre, td, th { font-family:ui-monospace, "DejaVu Sans Mono", monospace; font-size:12px; }
+pre { background:#101216; border:1px solid var(--trait); border-radius:5px; padding:8px; margin:0; overflow:auto;
+      white-space:pre-wrap; word-break:break-word; }
+.cartes { display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:8px; }
+.carte { background:var(--panneau); border:1px solid var(--trait); border-radius:6px; padding:8px 10px; }
+.carte b { display:block; } .carte span { color:var(--douce); font-size:12px; }
+.pt { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:6px; background:var(--rouge); }
+.pt.ok { background:var(--vert); }
+.erreur { color:var(--rouge); }
+/* Trames: the table takes the larger part, the decoding the rest */
+#t-corps { flex:1; min-height:0; display:flex; gap:10px; }
+#t-gauche { flex:1; min-width:0; display:flex; flex-direction:column; gap:8px; }
+#t-table { flex:64; min-height:0; overflow:auto; border:1px solid var(--trait); border-radius:5px; background:#101216; }
+#t-detail { flex:36; min-height:0; display:flex; gap:8px; }
+#t-detail > div { flex:1; min-width:0; overflow:auto; border:1px solid var(--trait); border-radius:5px; background:#101216; padding:6px; }
+#t-cote { width:300px; flex:none; overflow:auto; display:flex; flex-direction:column; gap:8px; }
+table { border-collapse:collapse; width:100%; }
+th { position:sticky; top:0; background:var(--panneau); text-align:left; padding:3px 6px; color:var(--douce); font-weight:normal; }
+td { padding:1px 6px; white-space:nowrap; }
+tr.ligne { cursor:pointer; } tr.ligne:hover { background:#1d222b; } tr.choisie { background:#2a3340 !important; }
+td.UL { color:var(--jaune); } td.DL { color:var(--bleu); }
+details { margin-left:12px; } summary { cursor:pointer; } .champ { margin-left:26px; } .champ i { color:var(--douce); font-style:normal; }
+details.couche > summary { font-weight:bold; color:var(--accent); }
+/* Spectres */
+#s-corps { flex:1; min-height:0; display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+#s-corps > div { position:relative; min-height:0; background:#101216; border:1px solid var(--trait); border-radius:5px; }
+#s-corps canvas { position:absolute; inset:0; width:100%; height:100%; }
+#c-sortie, #j-texte, #m-texte { flex:1; min-height:0; }
+</style>
+</head>
+<body>
+<nav>
+  <h1>osmo-web</h1>
+  <h2>Banc</h2>
+  <button data-p="etat" class="ici">Vue d ensemble</button>
+  <button data-p="machine">Machine et services</button>
+  <button data-p="journaux">Journaux</button>
+  <h2>Radio</h2>
+  <button data-p="spectres">Spectres</button>
+  <button data-p="trames">Trames</button>
+  <h2>Reseau</h2>
+  <button data-p="coeur">Coeur de reseau</button>
+</nav>
+<main>
+
+<section id="p-etat" class="ici">
+  <header><h2>Vue d ensemble</h2><p>les etapes du telephone du banc, les demons du coeur de reseau</p></header>
+  <div class="barre">
+    <button class="b" id="e-go">Demarrer le banc</button>
+    <button class="b" id="e-stop">Arreter le banc</button>
+    <span class="mono" id="e-profil"></span><span class="pousse" id="e-note"></span>
+  </div>
+  <div class="cartes" id="e-etapes"></div>
+  <div class="cartes" id="e-coeur"></div>
+  <pre id="e-sortie" style="flex:1;min-height:0"></pre>
+</section>
+
+<section id="p-machine">
+  <header><h2>Machine et services</h2><p>machine, chaine, services, ports, plan radio, versions</p></header>
+  <div class="barre"><button class="b" id="m-lire">Actualiser</button></div>
+  <pre id="m-texte"></pre>
+</section>
+
+<section id="p-journaux">
+  <header><h2>Journaux</h2><p>les journaux de la chaine et des demons</p></header>
+  <div class="barre"><select id="j-choix"></select><button class="b" id="j-lire">Actualiser</button>
+    <label><input type="checkbox" id="j-suivre" checked> suivre</label><span class="pousse mono" id="j-source"></span></div>
+  <pre id="j-texte"></pre>
+</section>
+
+<section id="p-spectres">
+  <header><h2>Spectres</h2><p>les deux porteuses de la cellule, prises sur la radio que grgsm ecoute (rtl_tcp)</p></header>
+  <div class="barre"><button class="b" id="s-eau">Waterfall</button><span class="pousse" id="s-etat"></span></div>
+  <div id="s-corps"><div><canvas id="s-dl"></canvas></div><div><canvas id="s-ul"></canvas></div></div>
+</section>
+
+<section id="p-trames">
+  <header><h2>Trames</h2><p>les trames du reseau en direct (GSMTAP, SCTP), leur decodage, l etat des cellules</p></header>
+  <div class="barre">
+    <button class="b" id="t-cap">Capturer</button>
+    <button class="b on" id="t-suivre">Suivre</button>
+    <button class="b" id="t-vider">Vider</button>
+    <input id="t-filtre" placeholder="Filtrer : protocole, canal, message..." size="34">
+    <select id="t-sens"><option value="">UL + DL</option><option>UL</option><option>DL</option></select>
+    <span class="pousse" id="t-etat"></span><span id="t-a5"></span>
+  </div>
+  <div id="t-corps">
+    <div id="t-gauche">
+      <div id="t-table"><table><thead><tr><th>N</th><th>Heure</th><th>Sens</th><th>Protocole</th><th>Canal</th><th>ARFCN</th>
+        <th>TS</th><th>FN</th><th>Message</th></tr></thead><tbody id="t-lignes"></tbody></table></div>
+      <div id="t-detail"><div id="t-arbre" class="mono">une trame de la table : son decodage ici</div><pre id="t-hex"></pre></div>
+    </div>
+    <div id="t-cote">
+      <div class="carte"><b>Cellules et mobiles</b><div id="t-cellules" class="mono">en attente du coeur de reseau</div>
+        <button class="b" id="t-sonder" style="margin-top:6px">Actualiser</button></div>
+      <div class="carte"><b>Enregistrer l IQ</b>
+        <div class="barre" style="margin:6px 0"><button class="b" id="t-rec">Enregistrer</button>
+          <input id="t-kc" placeholder="Kc (vide : celui capte)" size="18"></div>
+        <div id="t-rec-etat" class="mono"></div><pre id="t-rec-cmd" style="margin-top:6px;display:none"></pre></div>
+    </div>
+  </div>
+</section>
+
+<section id="p-coeur">
+  <header><h2>Coeur de reseau</h2><p>la console VTY d un demon du coeur, ou du mobile</p></header>
+  <div class="barre"><select id="c-demon"></select>
+    <input id="c-cmd" placeholder="show ..." size="50"><button class="b" id="c-go">Envoyer</button>
+    <span id="c-raccourcis" class="barre"></span></div>
+  <pre id="c-sortie"></pre>
+</section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const api = (chemin, corps) => fetch(chemin, corps === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json"},
+                                     body:JSON.stringify(corps)}).then(r => r.json());
+const txt = (el, t) => { el.textContent = t; return el; };
+const el = (nom, classe, t) => { const e = document.createElement(nom); if (classe) e.className = classe; if (t !== undefined) e.textContent = t; return e; };
+let page = "etat";
+
+// ── navigation: a page works only while it is shown ─────────────────────────
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
+  page = b.dataset.p;
+  document.querySelectorAll("nav button").forEach(x => x.classList.toggle("ici", x === b));
+  document.querySelectorAll("section").forEach(s => s.classList.toggle("ici", s.id === "p-" + page));
+  ({etat:etat, machine:machine, journaux:journal, coeur:coeurInit, trames:tramesInit}[page] || (() => {}))();
+});
+
+// ── Vue d ensemble ───────────────────────────────────────────────────────────
+let dernierEtat = null;
+function etat() {
+  api("api/etat").then(d => {
+    dernierEtat = d;
+    txt($("e-profil"), "osmo-all " + d.profil.join(" "));
+    txt($("e-note"), d.root ? "" : "osmo-web ne tourne pas en root : ni capture, ni demarrage (sudo osmo-web)");
+    const carte = (ok, nom, sous) => { const c = el("div", "carte"); const b = el("b"); b.append(el("span", "pt" + (ok ? " ok" : "")), nom);
+                                       c.append(b, el("span", "", sous)); return c; };
+    $("e-etapes").replaceChildren(...d.etapes.map(e => carte(e.pid, e.nom, e.pid ? "pid " + e.pid : "arretee")));
+    $("e-coeur").replaceChildren(...d.coeur.map(c => carte(c.vivant, c.nom, c.proc + (c.vty ? "  ·  VTY " + c.vty : ""))));
+    const s = $("e-sortie"), bas = s.scrollTop + s.clientHeight >= s.scrollHeight - 4;
+    txt(s, d.banc.sortie); if (bas) s.scrollTop = s.scrollHeight;
+    $("e-go").disabled = $("e-stop").disabled = d.banc.en_cours || !d.root || d.lecture;
+    if (d.lecture) txt($("e-note"), "lecture seule : le banc se demarre et s arrete depuis sa machine");
+  }).catch(() => txt($("e-note"), "osmo-web ne repond plus"));
+}
+$("e-go").onclick = () => api("api/banc", {action:"demarrer"}).then(r => { if (r.erreur) txt($("e-note"), r.erreur); etat(); });
+$("e-stop").onclick = () => { if (confirm("Arreter le banc (osmo-all stop) ?")) api("api/banc", {action:"arreter"}).then(r => { if (r.erreur) txt($("e-note"), r.erreur); etat(); }); };
+setInterval(() => { if (page === "etat") etat(); }, 2000);
+etat();
+
+// ── Machine, Journaux ────────────────────────────────────────────────────────
+function machine() { txt($("m-texte"), "..."); api("api/infos").then(d => txt($("m-texte"), d.texte || d.erreur)); }
+$("m-lire").onclick = machine;
+let journauxLus = false;
+function journal() {
+  const lire = () => { const i = $("j-choix").value; if (i === "") return;
+    api("api/journal?i=" + i).then(d => { const p = $("j-texte"); txt(p, d.texte || d.erreur || ""); txt($("j-source"), d.source || "");
+                                           if ($("j-suivre").checked) p.scrollTop = p.scrollHeight; }); };
+  if (journauxLus) return lire();
+  api("api/journaux").then(l => {
+    journauxLus = true;
+    const groupes = {};
+    l.forEach(j => { (groupes[j.groupe] = groupes[j.groupe] || el("optgroup")).label = j.groupe; const o = el("option", "", j.nom); o.value = j.i; groupes[j.groupe].append(o); });
+    $("j-choix").replaceChildren(...Object.values(groupes));
+    if (!l.length) txt($("j-texte"), "aucun journal : les modules de osmo-gtk (GTK) manquent sur cette machine");
+    lire();
+  });
+}
+$("j-choix").onchange = $("j-lire").onclick = journal;
+setInterval(() => { if (page === "journaux" && $("j-suivre").checked) journal(); }, 3000);
+
+// ── Coeur de reseau: the VTY ─────────────────────────────────────────────────
+function coeurInit() {
+  if ($("c-demon").options.length || !dernierEtat) return;
+  dernierEtat.coeur.filter(c => c.vty).forEach(c => { const o = el("option", "", c.nom + " (" + c.proc + ", " + c.vty + ")"); o.value = c.vty; $("c-demon").append(o); });
+  const o = el("option", "", "mobile (couche 2/3, " + dernierEtat.mobile_vty + ")"); o.value = dernierEtat.mobile_vty; $("c-demon").append(o);
+  ["show version", "show stats", "show bts", "show subscriber cache", "show ms"].forEach(c => { const b = el("button", "b", c); b.onclick = () => { $("c-cmd").value = c; vty(); }; $("c-raccourcis").append(b); });
+}
+function vty() {
+  const cmd = $("c-cmd").value.trim(); if (!cmd) return;
+  api("api/vty", {port:+$("c-demon").value, cmd:cmd}).then(d => { const p = $("c-sortie"); p.textContent += "> " + cmd + "\n" + (d.texte || d.erreur || "") + "\n"; p.scrollTop = p.scrollHeight; });
+}
+$("c-go").onclick = vty;
+$("c-cmd").onkeydown = e => { if (e.key === "Enter") vty(); };
+
+// ── Spectres: the curve, and its waterfall (turbo) when asked ────────────────
+const TURBO = (() => { const p = [[.19,.07,.23],[.27,.45,.91],[.10,.84,.80],[.64,.99,.24],[.98,.73,.22],[.93,.30,.07],[.48,.02,.01]], o = [];
+  for (let i = 0; i < 256; i++) { const t = i / 255 * (p.length - 1), k = Math.min(Math.floor(t), p.length - 2), f = t - k;
+    o.push([0,1,2].map(j => Math.round(255 * (p[k][j] * (1 - f) + p[k+1][j] * f)))); } return o; })();
+const LIGNES = 220, DYN = 60, eaux = {};
+let eau = false, sOccupe = false;
+$("s-eau").onclick = () => { eau = !eau; $("s-eau").classList.toggle("on", eau); };
+function spectre(id, j, titre) {
+  const c = $("s-" + id), w = c.width = c.clientWidth, h = c.height = c.clientHeight, x = c.getContext("2d");
+  x.fillStyle = "#101216"; x.fillRect(0, 0, w, h);
+  const hc = eau ? Math.round(h * .42) : h - 4, psd = j.psd;
+  x.strokeStyle = "#2c313a"; x.lineWidth = 1; x.beginPath();
+  for (let i = 1; i < 4; i++) { x.moveTo(0, hc * i / 4 + .5); x.lineTo(w, hc * i / 4 + .5); }
+  x.moveTo(w / 2 + .5, 0); x.lineTo(w / 2 + .5, hc); x.stroke();
+  let note = j.error || "";
+  if (psd) {
+    const haut = Math.max(...psd), bas = haut - DYN, n = psd.length;
+    x.strokeStyle = "#57c7ff"; x.lineWidth = 1.2; x.beginPath();
+    for (let px = 0; px < w; px++) { const a = Math.floor(px * n / w), b = Math.max(a + 1, Math.floor((px + 1) * n / w)); let v = -1e9;
+      for (let k = a; k < b; k++) if (psd[k] > v) v = psd[k];
+      x.lineTo(px, hc - 2 - (hc - 34) * Math.max(0, Math.min(1, (v - bas) / DYN))); }
+    x.stroke();
+    let e = eaux[id];                 // the waterfall is kept even while hidden: it is there when asked
+    if (!e || e.width !== n) { e = eaux[id] = document.createElement("canvas"); e.width = n; e.height = LIGNES; }
+    const ex = e.getContext("2d"); ex.drawImage(e, 0, 1);         // the newest line on top
+    const im = ex.createImageData(n, 1);
+    for (let k = 0; k < n; k++) { const col = TURBO[Math.max(0, Math.min(255, Math.round(255 * (psd[k] - bas) / DYN)))];
+      im.data[4*k] = col[0]; im.data[4*k+1] = col[1]; im.data[4*k+2] = col[2]; im.data[4*k+3] = 255; }
+    ex.putImageData(im, 0, 0);
+    if (eau) x.drawImage(e, 0, hc + 2, w, h - hc - 2);
+    note = "ARFCN " + j.arfcn + "  ·  " + j.mhz.toFixed(1) + " MHz  ·  ± " + (j.rate / 2000).toFixed(0) + " kHz  ·  " + bas.toFixed(0) + " a " + haut.toFixed(0) + " dB";
+  }
+  x.fillStyle = "#e6e8ec"; x.font = "12px system-ui"; x.fillText(titre, 6, 14);
+  x.fillStyle = "#9aa3b2"; x.font = "10.5px system-ui"; x.fillText(note, 6, 28);
+}
+setInterval(() => {
+  if (page !== "spectres" || sOccupe) return;
+  sOccupe = true;
+  api("api/spectres").then(d => {
+    if (d.erreur) return txt($("s-etat"), d.erreur);
+    spectre("dl", d.psd.dl, "Descendant : ce que la BTS emet"); spectre("ul", d.psd.ul, "Montant : ce que les telephones emettent");
+    txt($("s-etat"), ["dl", "ul"].filter(k => d.psd[k].psd).length + " porteuse(s) sur 2");
+  }).catch(() => txt($("s-etat"), "osmo-web ne repond plus")).finally(() => sOccupe = false);
+}, 200);
+
+// ── Trames ───────────────────────────────────────────────────────────────────
+const MAX = 4000, attente = [];
+let flux = null, capture = false, choisie = null, suivre = true, rec = false;
+const cmd = d => api("api/commande", d);
+function tramesInit() {
+  if (flux) return;
+  flux = new EventSource("api/evenements");
+  flux.onmessage = e => recu(JSON.parse(e.data));
+  flux.onerror = () => txt($("t-etat"), "osmo-web ne repond plus");
+}
+function recu(m) {
+  const d = m.data || {};
+  switch (m.type) {
+    case "packet": attente.push(d); break;
+    case "init": cellules(d.operators); a5(d.a5); captureEtat(d.capture); recEtat(d.rec || {}); txt($("t-etat"), ""); break;
+    case "state": cellules(d.operators); break;
+    case "a5_status": a5(d); break;
+    case "tshark_stopped": captureEtat(false); break;
+    case "tshark_error": captureEtat(false); $("t-etat").className = "pousse erreur"; txt($("t-etat"), "capture : " + d.msg); break;
+    case "packet_hex": if (d.frameNum === choisie) txt($("t-hex"), d.hex || ""); break;
+    case "packet_dissect": if (d.frameNum === choisie) dissection(d.layers); break;
+    case "rec_status": recEtat(d); break;
+    case "rec_error": recEtat({running:false}); txt($("t-rec-etat"), "erreur : " + d.msg); break;
+    case "rec_result": recResultat(d); break;
+  }
+}
+function captureEtat(on) { capture = on; txt($("t-cap"), on ? "Arreter la capture" : "Capturer"); $("t-cap").classList.toggle("on", on); }
+$("t-cap").onclick = () => { $("t-etat").className = "pousse"; txt($("t-etat"), ""); cmd({type: capture ? "tshark_stop" : "tshark_start"}); captureEtat(!capture); };
+$("t-suivre").onclick = () => { suivre = !suivre; $("t-suivre").classList.toggle("on", suivre); };
+$("t-vider").onclick = () => { attente.length = 0; $("t-lignes").replaceChildren(); choisie = null; txt($("t-arbre"), ""); txt($("t-hex"), ""); };
+$("t-sonder").onclick = () => cmd({type:"poll"});
+$("t-filtre").oninput = $("t-sens").onchange = () => [...$("t-lignes").children].forEach(filtrer);
+function filtrer(tr) {
+  const mots = $("t-filtre").value.toLowerCase().split(/\s+/).filter(Boolean), sens = $("t-sens").value;
+  tr.hidden = (sens && tr.dataset.sens !== sens) || !mots.every(m => tr.dataset.texte.includes(m));
+}
+setInterval(() => {
+  if (!attente.length) return;
+  const corps = $("t-lignes"), frag = document.createDocumentFragment();
+  for (const p of attente.splice(0, 400)) {
+    const ts = new Date(p.ts * 1000), heure = ts.toTimeString().slice(0, 8) + "." + String(ts.getMilliseconds()).padStart(3, "0");
+    const noms = [p.l2, p.rr, p.cc].filter(x => x && !x.includes(" 0x")), info = noms.concat([p.info || ""]).join("  ");
+    const tr = el("tr", "ligne"), cases = [p.frameNum, heure, p.direction || "", p.protocol || "", p.channel || p.sctpPorts || "", p.arfcn || "", p.timeslot || "", p.fn || p.sfn || "", info];
+    cases.forEach((v, i) => tr.append(el("td", i === 2 ? v : "", String(v))));
+    tr.dataset.n = p.frameNum; tr.dataset.sens = p.direction || ""; tr.dataset.texte = cases.slice(3).join(" ").toLowerCase();
+    filtrer(tr); frag.append(tr);
+  }
+  corps.append(frag);
+  while (corps.children.length > MAX) corps.firstChild.remove();
+  if (suivre) $("t-table").scrollTop = $("t-table").scrollHeight;
+}, 200);
+$("t-lignes").onclick = e => {
+  const tr = e.target.closest("tr"); if (!tr) return;
+  document.querySelectorAll("tr.choisie").forEach(x => x.classList.remove("choisie")); tr.classList.add("choisie");
+  choisie = +tr.dataset.n; suivre = false; $("t-suivre").classList.remove("on");
+  txt($("t-arbre"), "decodage (tshark)..."); txt($("t-hex"), "");
+  cmd({type:"packet_dissect_request", frameNum:choisie}); cmd({type:"packet_hex_request", frameNum:choisie});
+};
+function dissection(couches) {
+  const racine = $("t-arbre");
+  if (!couches) return txt(racine, "pas de decodage pour cette trame (elle n est plus dans la capture)");
+  const arbre = (v, prof) => { const f = document.createDocumentFragment();
+    for (const [k, x] of Array.isArray(v) ? v.map((y, i) => ["[" + i + "]", y]) : Object.entries(v)) {
+      if (x && typeof x === "object" && prof < 12) { const d = el("details", prof ? "" : "couche"); d.append(el("summary", "", k), arbre(x, prof + 1)); f.append(d); }
+      else { const c = el("div", "champ"); c.append(el("i", "", k + "  "), x == null ? "" : String(x)); f.append(c); } }
+    return f; };
+  racine.replaceChildren(arbre(couches, 0));
+  const der = racine.querySelector(":scope > details:last-of-type"); if (der) der.open = true;      // the message open
+}
+function cellules(ops) {
+  const t = [];
+  for (const [id, op] of Object.entries(ops || {})) {
+    t.push("Operateur " + id + "  " + (op.online ? "en ligne" : "hors ligne") + "   relais SMS " + (op.smsRelayUp ? "actif" : "arrete"));
+    for (const b of (op.components && op.components.btsList) || []) t.push("  BTS " + b.nr + "  " + b.band + "  ARFCN " + b.arfcn + "  CI " + b.ci + " LAC " + b.lac + " BSIC " + b.bsic);
+    t.push("  " + (op.mobiles || []).length + " abonne(s) vu(s) par le MSC");
+    for (const m of op.mobiles || []) t.push("    " + (m.raw || m.imsi));
+  }
+  $("t-cellules").style.whiteSpace = "pre-wrap"; txt($("t-cellules"), t.join("\n") || "aucun operateur en ligne");
+}
+function a5(a) {
+  if (!a) return;
+  const chiffre = a.algo >= 1;
+  $("t-a5").style.color = chiffre ? "var(--jaune)" : "var(--douce)";
+  txt($("t-a5"), chiffre ? "chiffre A5/" + a.algo + (a.active ? " (cle vue)" : "") : "en clair (A5/0)");
+  if (a.lastKc) $("t-kc").placeholder = "Kc capte : " + a.lastKc;
+}
+function recEtat(d) { rec = !!d.running; txt($("t-rec"), rec ? "Arreter" : "Enregistrer");
+  if (rec) txt($("t-rec-etat"), "en cours : " + ((d.bytes || 0) / 1e6).toFixed(1) + " Mo, " + (d.seconds || 0) + " s"); }
+$("t-rec").onclick = () => cmd(rec ? {type:"record_stop"} : {type:"record_start", source:"sdcch", m:"BCCH_SDCCH4", t:0, kc:$("t-kc").value.trim()});
+function recResultat(d) {
+  recEtat({running:false});
+  txt($("t-rec-etat"), "tranche : " + ((d.bytes || 0) / 1e6).toFixed(1) + " Mo, " + (d.seconds || 0) + " s");
+  const blocs = [["source", d.srcFile], ["Kc", d.kcPresent ? d.kc : "absent"], ["1. extraire", d.ddCmd], ["2. decoder, dechiffre", d.cmdDeciphered],
+                 ["2. decoder, chiffre", d.cmdCiphered], ["montant : extraire", d.ddCmdUl], ["montant : decoder", d.cmdUlDeciphered]];
+  $("t-rec-cmd").style.display = ""; txt($("t-rec-cmd"), blocs.filter(b => b[1]).map(b => "# " + b[0] + "\n" + b[1]).join("\n\n"));
+}
+</script>
+</body>
+</html>

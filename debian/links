@@ -7,4 +7,5 @@ opt/GSM/osmo-gtk/tools/osmo-c123-gtk.py usr/bin/osmo-c123
 opt/GSM/osmo-gtk/tools/IC-gtk.py usr/bin/IC-gtk
 opt/GSM/osmo-gtk/tools/osmo-gtk-presentation.py usr/bin/osmo-gtk-presentation
 opt/GSM/osmo-gtk/tools/osmo-gtk-run.py usr/bin/osmo-gtk-run
+opt/GSM/osmo-gtk/tools/osmo-web usr/bin/osmo-web
 opt/GSM/osmo-gtk/tools/osmo-gtk-instances.sh usr/bin/osmo-gtk-instances

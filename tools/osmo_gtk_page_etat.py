@@ -193,11 +193,6 @@ class PageEtat:
             GLib.timeout_add_seconds(5, lambda: (self.etat_lancer(), True)[1])
         return False
 
-    # ── osmo-egprs-web: the web console of the bench. The page "Trames"
-    # (tools/osmo_gtk_trames.py) talks to its WebSocket and draws its frames, cells
-    # and recorder in GTK; its other pages (spectra, configuration) open in the browser.
-    WEB_URL = os.environ.get("OSMO_GTK_WEB_URL", "http://127.0.0.1:8080/")
-
     # ── Network Monitor (the phone application of the bench). It is a GTK 4 /
     # libadwaita program: a GTK 3 window cannot host it, so this tab starts
     # it (one instance) and says what it shares with the rest of osmo-gtk.
@@ -209,7 +204,7 @@ class PageEtat:
         l = Gtk.Label(xalign=0, wrap=True)
         l.set_markup("<b>Network Monitor</b> - l application telephone du banc (appels, SMS, services du noeud, trames, console VTY).\n"
                      "Elle s ouvre dans sa fenetre : c est un programme GTK 4, qu une fenetre GTK 3 ne peut pas contenir.\n"
-                     "Ses trames viennent de la console web (page « Trames »), ses services et sa console VTY d osmo-reglages.")
+                     "Ses services et sa console VTY d osmo-reglages.")
         b.pack_start(l, False, False, 0)
         ligne = Gtk.Box(spacing=6)
         b.pack_start(ligne, False, False, 0)

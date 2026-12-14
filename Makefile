@@ -6,17 +6,18 @@ C123   := c123 osmo-c123
 .PHONY: install uninstall check
 install:
 	install -d $(BINDIR)
-	chmod 755 tools/osmo-ms-pont.py tools/osmo-c123-gtk.py tools/IC-gtk.py tools/osmo-gtk-presentation.py tools/osmo-gtk-run.py tools/osmo-gtk-instances.sh
+	chmod 755 tools/osmo-ms-pont.py tools/osmo-c123-gtk.py tools/IC-gtk.py tools/osmo-gtk-presentation.py tools/osmo-gtk-run.py tools/osmo-gtk-instances.sh tools/osmo-web
 	for c in $(WINDOW); do ln -sfn $(CURDIR)/tools/osmo-ms-pont.py $(BINDIR)/$$c; done
 	for c in $(C123); do ln -sfn $(CURDIR)/tools/osmo-c123-gtk.py $(BINDIR)/$$c; done
 	ln -sfn $(CURDIR)/tools/IC-gtk.py $(BINDIR)/IC-gtk
 	ln -sfn $(CURDIR)/tools/cours-sb-film $(BINDIR)/cours-sb-film
+	ln -sfn $(CURDIR)/tools/osmo-web $(BINDIR)/osmo-web
 	for c in presentation run instances; do f=$$(ls tools/osmo-gtk-$$c.*); ln -sfn $(CURDIR)/$$f $(BINDIR)/osmo-gtk-$$c; done
 	@echo "osmo-gtk : $(WINDOW) $(C123) IC-gtk osmo-gtk-presentation osmo-gtk-run osmo-gtk-instances -> $(BINDIR)"
 
 # removes only the links that point into this tree
 uninstall:
-	for c in $(WINDOW) $(C123) IC-gtk osmo-gtk-presentation osmo-gtk-run osmo-gtk-instances; do \
+	for c in $(WINDOW) $(C123) IC-gtk cours-sb-film osmo-web osmo-gtk-presentation osmo-gtk-run osmo-gtk-instances; do \
 	  case "$$(readlink $(BINDIR)/$$c)" in $(CURDIR)/*) unlink $(BINDIR)/$$c ;; esac; done
 
 check:

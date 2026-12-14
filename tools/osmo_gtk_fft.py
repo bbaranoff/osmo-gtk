@@ -1,20 +1,14 @@
 #!/usr/bin/env python3
-"""The page « FFT » of osmo-gtk: the spectra of the bench, drawn in GTK.
+"""The page « Spectres » of osmo-gtk: the air of the bench as gr-gsm receives it.
 
-The spectra are computed by the console of the bench (osmo-egprs-web, Welch PSD of the IQ
-streams: GET /psd?src=<id>, the sources listed by GET /api/fft/sources); this page asks for
-them while it is shown and draws, for each source ticked, the curve and its waterfall, plus
-the difference BTS - MS. Nothing is polled when the page is hidden.
-
-[2026-12-14] WITHOUT THE CONSOLE (it is in no package of the PPA: the page only said « la console
-ne repond pas »), the page computes the spectra itself (Locales): the same Welch PSD, on the same
-IQ FIFOs of the bench the console read.
+[2026-12-14] The spectra are those of THE RADIO OF THE INTERFACE (rtl_tcp 127.0.0.1:1234, what the
+command « grgsm » gives to grgsm_capture / grgsm_livemon): the downlink carrier of the cell and
+its uplink carrier, read by osmo_moteur.Spectres (one more client of the radio, 1 MS/s, Welch PSD).
+Two views and nothing else: the curve, or the curve and its waterfall (palette turbo).
+The web console (osmo-egprs-web) that computed them from the IQ FIFOs of the bridge is gone.
+Nothing is read while the page is hidden.
 """
-import json
-import os
 import threading
-import time
-import urllib.request
 
 import cairo
 import gi
@@ -22,35 +16,19 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gtk  # noqa: E402
 import osmo_gtk_style as style  # noqa: E402  (the light mode: style.tr)
+import osmo_moteur as moteur  # noqa: E402
 
 PERIODE_MS = 200
 LIGNES = 220            # height of a waterfall, in spectra
-
-
-def _palette(nom):
-    """256 (r, g, b) colours, from the weakest to the strongest."""
-    points = {
-        "turbo": [(0.19, 0.07, 0.23), (0.27, 0.45, 0.91), (0.10, 0.84, 0.80), (0.64, 0.99, 0.24),
-                  (0.98, 0.73, 0.22), (0.93, 0.30, 0.07), (0.48, 0.02, 0.01)],
-        "inferno": [(0.0, 0.0, 0.02), (0.26, 0.04, 0.41), (0.58, 0.15, 0.40), (0.87, 0.32, 0.23),
-                    (0.99, 0.65, 0.04), (0.99, 1.0, 0.64)],
-        "viridis": [(0.27, 0.0, 0.33), (0.23, 0.32, 0.55), (0.13, 0.57, 0.55), (0.37, 0.79, 0.38), (0.99, 0.91, 0.14)],
-        "gris": [(0, 0, 0), (1, 1, 1)],
-    }[nom]
-    out = []
-    for i in range(256):
-        t = i / 255 * (len(points) - 1)
-        k = min(int(t), len(points) - 2)
-        f = t - k
-        out.append(tuple(int(255 * (points[k][j] * (1 - f) + points[k + 1][j] * f)) for j in range(3)))
-    return out
+DYNAMIQUE = 60.0        # dB shown under the strongest bin
 
 
 class Spectre(Gtk.DrawingArea):
     """One source: the curve on top, the waterfall under it."""
 
-    def __init__(self, titre):
+    def __init__(self, titre, cascade=False):
         super().__init__()
+        self.cascade = cascade              # the waterfall under the curve
         self.titre, self.note = titre, "en attente"
         self.psd, self.bas, self.haut = None, 0.0, 1.0
         self.rate, self.arfcn = None, None
@@ -85,7 +63,7 @@ class Spectre(Gtk.DrawingArea):
         w, h = self.get_allocated_width(), self.get_allocated_height()
         cr.set_source_rgb(*style.tr((0.07, 0.08, 0.10)))
         cr.paint()
-        hc = int(h * 0.42)                              # the curve
+        hc = int(h * 0.42) if self.cascade else h - 4      # the curve (alone: the whole panel)
         cr.set_source_rgb(*style.tr((0.2, 0.22, 0.26)))
         cr.set_line_width(1)
         for i in range(1, 4):
@@ -104,6 +82,7 @@ class Spectre(Gtk.DrawingArea):
                 y = hc - 2 - (hc - 18) * max(0.0, min(1.0, (v - self.bas) / e))
                 cr.line_to(x, y)
             cr.stroke()
+        if self.psd and self.cascade:
             cr.save()
             cr.translate(0, hc + 2)
             cr.scale(w / self.eau_w, (h - hc - 2) / LIGNES)
@@ -120,6 +99,8 @@ class Spectre(Gtk.DrawingArea):
         bas = []
         if self.arfcn:
             bas.append("ARFCN %s" % self.arfcn)
+        if getattr(self, "mhz", None):
+            bas.append("%.1f MHz" % self.mhz)
         if self.rate:
             bas.append("± %.0f kHz" % (self.rate / 2e3))
         if self.psd:
@@ -130,269 +111,89 @@ class Spectre(Gtk.DrawingArea):
         cr.show_text("  ·  ".join(bas))
 
 
-class Locales:
-    """The spectra without the console: the IQ FIFOs of the bench (complex float32), read here.
-    A FIFO is opened O_RDWR|O_NONBLOCK: no end of file, and its writer (non-blocking too) is never
-    held back. Closed when the page is hidden: nothing is read behind the user's back."""
-    NFFT, SEGMENTS = 1024, 16
-    SOURCES = (
-        ("ms", "MS - montant (air reconstruit)", "/tmp/iq_fft_ms.fifo", 1083333.0, "le pont (interface), 4 echantillons par symbole",
-         "ce que les telephones emettent, tel que le pont le remet sur l air"),
-        ("bts", "BTS - descendant (air reconstruit)", "/tmp/iq_fft.fifo", 1083333.0, "le pont (interface), 4 echantillons par symbole",
-         "ce que la BTS emet, tel que le pont le remet sur l air"),
-        ("dsp", "Entree du DSP (telephone du banc)", "/dev/shm/dsp_iq.fifo", 270833.0, "c54x_exe (BSP), 1 echantillon par symbole",
-         "les echantillons que le DSP du telephone recoit dans sa fenetre de reception"),
-        ("dsp2", "Entree du DSP (instance 2, Magnetite)", "/dev/shm/calypso2/dsp_iq.fifo", 270833.0, "c54x_exe (BSP), 1 echantillon par symbole",
-         "les echantillons que le DSP de l instance 2 recoit dans sa fenetre de reception"),
-    )
-
-    def __init__(self):
-        import numpy
-        self.np = numpy
-        self.etat = {}                      # id -> [fd, bytearray, time of the last bytes]
-        self.fenetre = numpy.hanning(self.NFFT).astype(numpy.float32)
-
-    @classmethod
-    def presentes(cls):
-        return [x for x in cls.SOURCES if os.path.exists(x[2])]
-
-    def liste(self):
-        return {"sources": [{"id": i, "label": l, "chemin": c, "producteur": p, "aide": a} for i, l, c, _r, p, a in self.presentes()]}
-
-    def fermer(self):
-        for fd, _b, _t in self.etat.values():
-            try:
-                os.close(fd)
-            except OSError:
-                pass
-        self.etat = {}
-
-    def psd(self, ident):
-        np = self.np
-        src = next((x for x in self.SOURCES if x[0] == ident), None)
-        if src is None:
-            return {"error": "source inconnue"}
-        e = self.etat.get(ident)
-        if e is None:
-            try:
-                e = self.etat[ident] = [os.open(src[2], os.O_RDWR | os.O_NONBLOCK), bytearray(), time.time()]
-            except OSError as x:
-                return {"error": "%s : %s" % (src[2], x.strerror)}
-        garde = self.NFFT * self.SEGMENTS * 8
-        while True:
-            try:
-                c = os.read(e[0], 1 << 16)
-            except (BlockingIOError, InterruptedError):
-                break
-            except OSError as x:
-                return {"error": "%s : %s" % (src[2], x.strerror)}
-            if not c:
-                break
-            e[1] += c
-            e[2] = time.time()
-            if len(e[1]) > 4 * garde:
-                del e[1][:-garde]
-        if len(e[1]) > garde:
-            del e[1][:-garde]
-        if time.time() - e[2] > 2.0:
-            return {"error": "pas de signal (rien dans %s depuis 2 s)" % src[2]}
-        n = len(e[1]) // (8 * self.NFFT)
-        if not n:
-            return {"error": "flux pas encore pret"}
-        iq = np.frombuffer(bytes(e[1][-n * self.NFFT * 8:]), dtype=np.complex64).reshape(n, self.NFFT)
-        if not iq.any():
-            return {"error": "silence : le flux arrive, mais rien n est emis en ce moment"}
-        p = (np.abs(np.fft.fftshift(np.fft.fft(iq * self.fenetre, axis=1), axes=1)) ** 2).mean(axis=0)
-        return {"psd": [round(float(x), 2) for x in 10.0 * np.log10(p + 1e-12)], "rate": src[3]}
-
-
 class PageFft(Gtk.Box):
-    def __init__(self, url, lancer_service=None):
+    def __init__(self):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.set_border_width(8)
-        self.url = url.rstrip("/")
-        self.lancer_service = lancer_service
         self.actif, self.occupe, self.minuterie = False, False, None
-        self.sources, self.vues, self.coches = [], {}, {}
-        self.local = None                   # Locales: the spectra computed here, the console being absent
-        self.dernier = {}
+        self.moteur = None
+        self.pal = moteur.palette_turbo()
 
         barre = Gtk.Box(spacing=8)
         self.pack_start(barre, False, False, 0)
-        self.b_pause = Gtk.ToggleButton(label="Pause")
-        barre.pack_start(self.b_pause, False, False, 0)
-        b = Gtk.Button(label="Vider")
-        b.connect("clicked", lambda *_: [v.vider() for v in self.vues.values()])
-        barre.pack_start(b, False, False, 0)
-        barre.pack_start(Gtk.Label(label="Palette"), False, False, 0)
-        self.c_pal = Gtk.ComboBoxText()
-        for p in ("turbo", "inferno", "viridis", "gris"):
-            self.c_pal.append(p, p)
-        self.c_pal.set_active_id("turbo")
-        self.c_pal.connect("changed", self._palette_change)
-        barre.pack_start(self.c_pal, False, False, 0)
-        barre.pack_start(Gtk.Label(label="Dynamique (dB)"), False, False, 0)
-        self.s_dr = Gtk.SpinButton.new_with_range(10, 100, 5)
-        self.s_dr.set_value(60)
-        barre.pack_start(self.s_dr, False, False, 0)
-        self.c_ecart = Gtk.CheckButton(label="Ecart BTS - MS")
-        self.c_ecart.set_tooltip_text("la difference des deux spectres de l air reconstruit, bin par bin : "
-                                      "plate = canal transparent, des pics = les deux sens divergent")
-        self.c_ecart.connect("toggled", lambda *_: self._reposer())
-        barre.pack_start(self.c_ecart, False, False, 0)
+        self.b_cascade = Gtk.ToggleButton(label="Waterfall")
+        self.b_cascade.set_tooltip_text("sous chaque spectre, son waterfall (palette turbo) : le temps descend, la ligne du haut est la plus recente")
+        self.b_cascade.connect("toggled", self._cascade)
+        barre.pack_start(self.b_cascade, False, False, 0)
         self.l_etat = Gtk.Label(xalign=1)
         self.l_etat.get_style_context().add_class("dim-label")
         barre.pack_end(self.l_etat, True, True, 0)
 
-        self.b_sources = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=6)
-        self.pack_start(self.b_sources, False, False, 0)
-
-        self.info = Gtk.InfoBar(no_show_all=True)
-        self.info.set_message_type(Gtk.MessageType.WARNING)
-        self.l_info = Gtk.Label(xalign=0, wrap=True)
-        self.info.get_content_area().add(self.l_info)
-        if lancer_service:
-            self.info.add_button("Demarrer la console", 1)
-            self.info.connect("response", lambda *_: self.lancer_service(self.connecter))
-        self.pack_start(self.info, False, False, 0)
-
-        self.grille = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
-                                  min_children_per_line=1, max_children_per_line=3)
-        d = Gtk.ScrolledWindow()
-        d.add(self.grille)
-        self.pack_start(d, True, True, 0)
-        self.pal = _palette("turbo")
+        self.vues = {"dl": Spectre("Descendant : ce que la BTS emet"), "ul": Spectre("Montant : ce que les telephones emettent")}
+        grille = Gtk.Box(spacing=8, homogeneous=True)
+        for k in ("dl", "ul"):
+            grille.pack_start(self.vues[k], True, True, 0)
+        self.pack_start(grille, True, True, 0)
         self.connect("unmap", lambda *_: self.deconnecter())
+
+    def _cascade(self, b):
+        for v in self.vues.values():
+            v.cascade = b.get_active()
+            v.queue_draw()
 
     # ── life of the page ────────────────────────────────────────────────────
     def connecter(self, *_):
         self.actif = True
-        if not self.sources:
-            self._demander("/api/fft/sources", self._sources_recues)
+        if self.moteur is None:
+            try:
+                self.moteur = moteur.spectres()
+            except ImportError:
+                self.l_etat.set_text("numpy manque : sudo apt install python3-numpy")
+                return
         if self.minuterie is None:
             self.minuterie = GLib.timeout_add(PERIODE_MS, self._tic)
 
     def deconnecter(self):
         self.actif = False
-        if self.local:
-            self.local.fermer()
+        if self.moteur:
+            self.moteur.fermer()            # leaves the radio: nothing is modulated for a hidden page
         if self.minuterie is not None:
             GLib.source_remove(self.minuterie)
             self.minuterie = None
-
-    def _palette_change(self, *_):
-        self.pal = _palette(self.c_pal.get_active_id() or "turbo")
-
-    def _demander(self, chemin, suite):
-        def fil():
-            try:
-                with urllib.request.urlopen(self.url + chemin, timeout=4) as r:
-                    d = json.loads(r.read().decode("utf-8", "replace"))
-            except Exception as e:      # the console is down, or answers something else
-                d = {"_panne": str(e)}
-            GLib.idle_add(suite, d)
-        threading.Thread(target=fil, daemon=True).start()
-
-    def _sources_recues(self, d):
-        if "_panne" in d and Locales.presentes():
-            # no console: the spectra are computed here, from the FIFOs of the bench
-            try:
-                self.local = Locales()
-                d = self.local.liste()
-            except ImportError:
-                d = {"_panne": "ni console ni numpy (apt install python3-numpy)"}
-        if "_panne" in d:
-            self.l_info.set_text("La console du banc ne repond pas (%s) : c est elle qui calcule les spectres." % d["_panne"])
-            self.info.show_all()
-            self.info.show()
-            return False
-        self.info.hide()
-        self.sources = d.get("sources", [])
-        niveaux = d.get("niveaux", {})
-        for s in self.sources:
-            n = niveaux.get(str(s.get("niveau")), {}).get("titre", "")
-            c = Gtk.CheckButton(label=s.get("label", s["id"]))
-            c.set_tooltip_text("%s\n%s\nproduit par : %s\n%s" % (n, s.get("aide", ""), s.get("producteur", "?"), s.get("chemin", "")))
-            c.set_active(s["id"] in ("ms", "bts"))
-            c.connect("toggled", lambda *_: self._reposer())
-            self.coches[s["id"]] = c
-            self.b_sources.add(c)
-        self.b_sources.show_all()
-        self._reposer()
-        return False
-
-    def _reposer(self):
-        """The panels shown: one per ticked source, then the difference."""
-        voulus = [(s["id"], s.get("label", s["id"])) for s in self.sources if self.coches[s["id"]].get_active()]
-        if self.c_ecart.get_active():
-            voulus.append(("_ecart", "Ecart BTS - MS (dB)"))
-        for k in list(self.vues):
-            if k not in dict(voulus):
-                self.grille.remove(self.vues.pop(k).get_parent())
-        for k, titre in voulus:
-            if k not in self.vues:
-                self.vues[k] = Spectre(titre)
-                self.grille.add(self.vues[k])
-        self.grille.show_all()
 
     def _tic(self):
         if not self.actif:
             self.minuterie = None
             return False
-        if self.b_pause.get_active() or self.occupe:
-            return True
-        if not self.sources:
-            self.occupe = True
-            self._demander("/api/fft/sources", lambda d: (setattr(self, "occupe", False), self._sources_recues(d))[1])
-            return True
-        ids = [k for k in self.vues if k != "_ecart"]
-        if "_ecart" in self.vues:
-            ids += [k for k in ("ms", "bts") if k not in ids]
-        if not ids:
+        if self.occupe:
             return True
         self.occupe = True
 
         def fil():
             res = {}
-            for k in ids:
-                if self.local:
-                    res[k] = self.local.psd(k)
-                    continue
+            for k in self.vues:             # whatever happens the answer comes back: `occupe` stuck = a frozen page
                 try:
-                    with urllib.request.urlopen("%s/psd?src=%s" % (self.url, k), timeout=4) as r:
-                        res[k] = json.loads(r.read().decode("utf-8", "replace"))
-                except Exception as e:
-                    res[k] = {"error": "console injoignable : %s" % e}
+                    res[k] = self.moteur.psd(k)
+                except Exception as e:      # noqa: BLE001
+                    res[k] = {"error": "spectre : %s" % e}
             GLib.idle_add(self._psd_recues, res)
         threading.Thread(target=fil, daemon=True).start()
         return True
 
     def _psd_recues(self, res):
         self.occupe = False
-        dr = self.s_dr.get_value()
         vivants = 0
         for k, j in res.items():
-            psd = j.get("psd") if isinstance(j, dict) else None
-            v = self.vues.get(k)
+            v, psd = self.vues[k], j.get("psd")
             if not psd:
-                self.dernier.pop(k, None)
-                if v:
-                    v.note = (j.get("error") or "pas de signal")[:110]
-                    v.queue_draw()
+                v.psd = None                # no signal: no curve - an old one left there looks alive
+                v.note = (j.get("error") or "pas de signal")[:110]
+                v.queue_draw()
                 continue
             vivants += 1
-            self.dernier[k] = psd
-            if v:
-                haut = max(psd)
-                v.poser(psd, haut - dr, haut, self.pal, j.get("rate"), j.get("arfcn"), "")
-        v = self.vues.get("_ecart")
-        if v:
-            a, b = self.dernier.get("bts"), self.dernier.get("ms")
-            if a and b and len(a) == len(b):
-                v.poser([x - y for x, y in zip(a, b)], -dr / 2, dr / 2, self.pal, note="0 dB au milieu")
-            else:
-                v.note = "il faut les deux sens (MS et BTS) vivants"
-                v.queue_draw()
-        self.l_etat.set_text(("%d source(s) vivante(s) sur %d" % (vivants, len(res)) if res else "")
-                             + ("  ·  calcule ici, sans la console" if self.local else ""))
+            v.mhz = j.get("mhz")
+            haut = max(psd)
+            v.poser(psd, haut - DYNAMIQUE, haut, self.pal, j.get("rate"), j.get("arfcn"), "")
+        self.l_etat.set_text("%d porteuse(s) sur 2  ·  la radio de l interface (rtl_tcp 127.0.0.1:%d), celle que grgsm ecoute"
+                             % (vivants, moteur.RADIO_PORT))
         return False

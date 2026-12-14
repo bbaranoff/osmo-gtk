@@ -1319,10 +1319,10 @@ class Page(Gtk.Box):
         dm = Gtk.ScrolledWindow()
         dm.add(self.v_msgs)
         droite = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL)
-        droite.set_size_request(470, -1)
+        droite.set_size_request(380, -1)       # [2026-12-14] narrower: the sheet takes the room
         droite.pack1(dm, True, False)
         droite.pack2(d, True, False)
-        droite.set_position(430)
+        droite.set_position(400)
         volet.pack2(droite, False, False)
         self.chrono = Chrono()
         GLib.timeout_add(350, self._messages)
@@ -1349,7 +1349,7 @@ class Page(Gtk.Box):
             "n avance que sur un canal de parole.")
         cadre = Gtk.ScrolledWindow()                        # the legend / the help of a chip: a box of fixed height
         cadre.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        cadre.set_size_request(-1, 96)
+        cadre.set_size_request(-1, 70)
         cadre.add(self.l_aide)
         b.pack_start(cadre, False, False, 0)
         b.pack_start(self.chrono, False, False, 0)
