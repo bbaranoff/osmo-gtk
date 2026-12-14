@@ -76,6 +76,20 @@ class PageTelephones:
         b.connect("clicked", lambda *_: self.tel_inviter())
         ligne.pack_start(b, False, False, 0)
         g.pack_start(ligne, False, False, 0)
+        # the address of the bench put in the QR code: the phone must reach it from where it
+        # is. The local one only works on the Wi-Fi of the bench, the tunnel's one from anywhere
+        # (with the WireGuard tunnel up on the phone).
+        ligne = Gtk.Box(spacing=6)
+        ligne.pack_start(Gtk.Label(label="Le telephone joint le banc par", xalign=0), False, False, 0)
+        self.tel_reseau = Gtk.ComboBoxText()
+        self.tel_reseau.set_tooltip_text("L adresse du banc mise dans le QR code. Reseau local : le telephone doit "
+                                         "etre sur le Wi-Fi du banc. Tunnel WireGuard : de partout, tunnel actif "
+                                         "sur le telephone.")
+        for ident, texte in self._tel_adresses():
+            self.tel_reseau.append(ident, texte)
+        self.tel_reseau.set_active(0)
+        ligne.pack_start(self.tel_reseau, True, True, 0)
+        g.pack_start(ligne, False, False, 0)
         self.tel_qr = Gtk.Image()
         g.pack_start(self.tel_qr, False, False, 6)
         self.tel_lien = Gtk.Label(xalign=0, wrap=True, selectable=True)
@@ -245,12 +259,33 @@ class PageTelephones:
         num, oui = self.tel_store[it][0], not self.tel_store[it][3]
         self._tel_fil("/admin/sortie", {"num": num, "oui": oui}, lambda r: self.tel_actualiser())
 
+    @staticmethod
+    def _tel_adresses():
+        """The addresses of the bench a phone can be told to join: (id, text) for the list. The id
+        is the address ("" = the one osmo-inscription picks itself, the default route's)."""
+        choix = [("", "le reseau local (Wi-Fi du banc)")]
+        try:
+            r = subprocess.run(["ip", "-4", "-br", "addr"], capture_output=True, text=True, timeout=3).stdout
+        except (OSError, subprocess.SubprocessError):
+            return choix
+        for li in r.splitlines():
+            c = li.split()
+            if len(c) < 3 or c[0] == "lo" or c[0].startswith(("docker", "br-", "veth", "virbr", "tun", "apn")):
+                continue
+            ip = c[2].split("/")[0]
+            if c[0].startswith("wg"):
+                choix.append((ip, "le tunnel WireGuard (%s)" % ip))
+            else:
+                choix.append((ip, "%s (%s)" % (c[0], ip)))
+        return choix
+
     def tel_inviter(self):
         pseudo = self.tel_pseudo.get_text().strip()
         if not pseudo:
             self.tel_lien.set_text("Il faut un pseudo : pas d invitation sans nom.")
             return
-        self._tel_fil("/admin/invitation", {"pseudo": pseudo}, self._tel_invite)
+        self._tel_fil("/admin/invitation", {"pseudo": pseudo, "noeud": self.tel_reseau.get_active_id() or ""},
+                      self._tel_invite)
 
     def _tel_invite(self, r):
         if not r.get("ok"):

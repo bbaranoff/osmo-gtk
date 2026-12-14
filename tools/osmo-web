@@ -513,6 +513,154 @@ class Requete(BaseHTTPRequestHandler):
             self._json({"erreur": "inconnu"}, 404)
 
 
+# ── the phone app (network_monitoring) ──────────────────────────────────────────────────────────
+# It still asks what the retired services gave: the frames on a WebSocket (the osmo-egprs-web
+# console, port 8080: {"type":"tshark_start"} in, {"type":"packet","data":{...}} out) and the spectra
+# on HTTP (fft-web, port 8081: /psd?src=bts|ms). The same engine answers both, on the addresses
+# given to --appli (the LAN and the tunnel: never a public one, there is no password here).
+# osmo-reglages (port 8090: state, console, trunk) is still its own service.
+def _ws_envoyer(sk, texte):
+    d = texte.encode()
+    n = len(d)
+    tete = b"\x81" + (bytes([n]) if n < 126 else b"\x7e" + n.to_bytes(2, "big") if n < 65536 else b"\x7f" + n.to_bytes(8, "big"))
+    sk.sendall(tete + d)
+
+
+def _ws_lire(sk):
+    """One frame of the client: (opcode, payload), or None when it has gone."""
+    def lire(n):
+        b = b""
+        while len(b) < n:
+            d = sk.recv(n - len(b))
+            if not d:
+                raise OSError("ferme")
+            b += d
+        return b
+    try:
+        t = lire(2)
+        n = t[1] & 0x7f
+        if n == 126:
+            n = int.from_bytes(lire(2), "big")
+        elif n == 127:
+            n = int.from_bytes(lire(8), "big")
+        if n > 1 << 20:
+            return None
+        masque = lire(4) if t[1] & 0x80 else b""
+        d = lire(n)
+        if masque:
+            d = bytes(c ^ masque[i & 3] for i, c in enumerate(d))
+        return t[0] & 0x0f, d
+    except OSError:
+        return None
+
+
+def _appli_trames(sk):
+    import base64, hashlib
+    f = None
+    try:
+        sk.settimeout(10)
+        req = b""
+        while b"\r\n\r\n" not in req and len(req) < 8192:
+            d = sk.recv(4096)
+            if not d:
+                return
+            req += d
+        m = re.search(rb"(?im)^Sec-WebSocket-Key:\s*(\S+)", req)
+        if not m:
+            sk.sendall(b"HTTP/1.1 426 Upgrade Required\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            return
+        cle = base64.b64encode(hashlib.sha1(m.group(1) + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest())
+        sk.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + cle + b"\r\n\r\n")
+        sk.settimeout(None)
+        f = DIFFUSION.entrer()
+        vivant = [True]
+
+        def ecouter():                       # what the app asks: start, stop, one frame decoded
+            while vivant[0]:
+                r = _ws_lire(sk)
+                if r is None or r[0] == 8:
+                    break
+                if r[0] == 9:
+                    try:
+                        sk.sendall(b"\x8a\x00")
+                    except OSError:
+                        break
+                elif r[0] == 1:
+                    try:
+                        d = json.loads(r[1].decode("utf-8", "replace"))
+                    except ValueError:
+                        continue
+                    if isinstance(d, dict) and d.get("type") in ("tshark_start", "tshark_stop", "poll", "packet_dissect_request", "packet_hex_request"):
+                        DIFFUSION.commande(d)
+            vivant[0] = False
+            f.put(None)
+        threading.Thread(target=ecouter, daemon=True).start()
+        while vivant[0]:
+            try:
+                m = f.get(timeout=20)
+            except queue.Empty:
+                sk.sendall(b"\x89\x00")       # ping
+                continue
+            if m is None:
+                break
+            _ws_envoyer(sk, m[6:].strip() if m.startswith("data: ") else m.strip())
+    except OSError:
+        pass
+    finally:
+        if f is not None:
+            DIFFUSION.sortir(f)
+        try:
+            sk.close()
+        except OSError:
+            pass
+
+
+class AppliSpectre(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        u = urlparse(self.path)
+        if u.path != "/psd":
+            self.send_error(404)
+            return
+        src = parse_qs(u.query).get("src", ["bts"])[0]
+        try:
+            d = moteur.spectres().psd("ul" if src == "ms" else "dl")
+        except ImportError:
+            d = {"error": "numpy manque sur le noeud"}
+        b = json.dumps(d).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+
+def appli(adresse):
+    """The two old ports of the phone app, on one address of this machine."""
+    import socket
+    srv = socket.socket()
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind((adresse, 8080))
+    srv.listen(8)
+
+    def accepter():
+        while True:
+            try:
+                sk, _ = srv.accept()
+            except OSError:
+                return
+            threading.Thread(target=_appli_trames, args=(sk,), daemon=True).start()
+    threading.Thread(target=accepter, daemon=True).start()
+    h = ThreadingHTTPServer((adresse, 8081), AppliSpectre)
+    h.daemon_threads = True
+    threading.Thread(target=h.serve_forever, daemon=True).start()
+    print("osmo-web : appli du telephone sur %s (trames ws 8080, spectres http 8081)" % adresse, flush=True)
+
+
 def main():
     global DIFFUSION, LECTURE
     ap = argparse.ArgumentParser(description="osmo-gtk dans un navigateur")
@@ -520,9 +668,16 @@ def main():
     ap.add_argument("--bind", default="127.0.0.1", help="adresse d ecoute (defaut 127.0.0.1 ; pas de mot de passe)")
     ap.add_argument("--hote", action="append", default=[], help="nom servi derriere un proxy inverse (c54x.org)")
     ap.add_argument("--lecture", action="store_true", help="lecture seule : ni demarrage / arret du banc, VTY « show » seulement")
+    ap.add_argument("--appli", action="append", default=[], metavar="ADRESSE",
+                    help="sert aussi l appli du telephone (network_monitoring) sur cette adresse du reseau local ou du tunnel : trames (ws 8080), spectres (http 8081)")
     a = ap.parse_args()
     LECTURE = a.lecture
     DIFFUSION = Diffusion()
+    for adresse in a.appli:
+        try:
+            appli(adresse)
+        except OSError as e:
+            print("osmo-web : --appli %s : %s" % (adresse, e), file=sys.stderr, flush=True)
     try:
         srv = ThreadingHTTPServer((a.bind, a.port), Requete)
     except OSError as e:
