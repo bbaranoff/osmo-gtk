@@ -5,30 +5,31 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>osmo-web</title>
 <style>
-:root { --fond:#16181d; --panneau:#1e2128; --trait:#2c313a; --encre:#e6e8ec; --douce:#9aa3b2; --vert:#50fa7b;
-        --rouge:#ff5555; --jaune:#e5a50a; --bleu:#3584e4; --accent:#57c7ff; }
+:root { --fond:#f4f6fa; --panneau:rgba(18,38,92,.06); --trait:rgba(18,38,92,.24); --encre:#000; --douce:#33405c; --vert:#1c8a3a;
+        --rouge:#c81e1e; --jaune:#e06a00; --bleu:#1f4fb0; --accent:#e06a00; --creux:rgba(18,38,92,.035); --survol:rgba(18,38,92,.11); }
+/* light theme: a washed-out navy, almost transparent, black text, orange (bold) for what matters */
 * { box-sizing:border-box; }
 html, body { height:100%; margin:0; }
 body { background:var(--fond); color:var(--encre); font:14px/1.45 system-ui, sans-serif; display:flex; }
 nav { width:210px; flex:none; background:var(--panneau); border-right:1px solid var(--trait); padding:12px 0; overflow:auto; }
-nav h1 { font-size:16px; margin:0 16px 12px; }
+nav h1 { font-size:16px; margin:0 16px 12px; color:var(--accent); font-weight:bold; }
 nav h2 { font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--douce); margin:14px 16px 4px; }
 nav button { display:block; width:100%; text-align:left; background:none; border:0; color:var(--encre); padding:7px 16px;
              font:inherit; cursor:pointer; }
-nav button:hover { background:#262a33; }
-nav button.ici { background:#2a3340; box-shadow:inset 3px 0 var(--accent); }
+nav button:hover { background:var(--survol); }
+nav button.ici { background:var(--survol); box-shadow:inset 4px 0 var(--accent); color:var(--accent); font-weight:bold; }
 main { flex:1; min-width:0; display:flex; flex-direction:column; }
 section { display:none; flex:1; min-height:0; flex-direction:column; padding:14px 18px; gap:10px; }
 section.ici { display:flex; }
-section > header h2 { margin:0; font-size:18px; }
+section > header h2 { margin:0; font-size:18px; color:var(--accent); font-weight:bold; }
 section > header p { margin:2px 0 0; color:var(--douce); }
 .barre { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
-button.b, select, input { background:#262a33; color:var(--encre); border:1px solid var(--trait); border-radius:5px;
+button.b, select, input { background:rgba(255,255,255,.55); color:var(--encre); border:1px solid var(--trait); border-radius:5px;
                           padding:5px 10px; font:inherit; }
-button.b { cursor:pointer; } button.b:hover { background:#303644; } button.b.on { background:#2f4a66; border-color:var(--accent); }
+button.b { cursor:pointer; } button.b:hover { background:var(--survol); } button.b.on { background:rgba(224,106,0,.16); border-color:var(--accent); color:var(--accent); font-weight:bold; }
 .pousse { margin-left:auto; color:var(--douce); }
 .mono, pre, td, th { font-family:ui-monospace, "DejaVu Sans Mono", monospace; font-size:12px; }
-pre { background:#101216; border:1px solid var(--trait); border-radius:5px; padding:8px; margin:0; overflow:auto;
+pre { background:var(--creux); border:1px solid var(--trait); border-radius:5px; padding:8px; margin:0; overflow:auto;
       white-space:pre-wrap; word-break:break-word; }
 .cartes { display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:8px; }
 .carte { background:var(--panneau); border:1px solid var(--trait); border-radius:6px; padding:8px 10px; }
@@ -39,23 +40,48 @@ pre { background:#101216; border:1px solid var(--trait); border-radius:5px; padd
 /* Trames: the table takes the larger part, the decoding the rest */
 #t-legende { display:flex; flex-wrap:wrap; gap:4px 12px; font-size:11px; margin:2px 0 6px; }
 #t-legende span::before { content:'\25A0  '; }
+#mg { flex:1; min-height:0; display:flex; gap:14px; font-family:Tahoma, Verdana, "DejaVu Sans", sans-serif; font-size:12px; color:#1c2a44; }
+.mg-fen { display:flex; flex-direction:column; min-height:0; background:#eef3fb; border:1px solid #2b4f9e; border-radius:7px 7px 3px 3px; box-shadow:2px 3px 10px #0008; overflow:hidden; }
+#mg-liste { width:230px; } #mg-conv { flex:1; min-width:0; }
+.mg-titre { display:flex; justify-content:space-between; padding:5px 9px; color:#fff; font-weight:bold; background:linear-gradient(#4f86e0,#1f4fb0 55%,#2a5fc4); text-shadow:1px 1px 1px #0006; }
+.mg-x { letter-spacing:3px; opacity:.85; }
+#mg-moi { padding:8px 10px; background:linear-gradient(#dfeaff,#c4d8fb); border-bottom:1px solid #9db6e6; font-weight:bold; }
+#mg-moi small { display:block; font-weight:normal; color:#4b5f86; }
+.mg-groupe { padding:5px 9px; font-weight:bold; color:#1f3f8a; }
+#mg-contacts { flex:1; overflow:auto; background:#fff; border-top:1px solid #c5d3ec; border-bottom:1px solid #c5d3ec; }
+.mg-contact { padding:5px 10px; cursor:pointer; display:flex; gap:7px; align-items:center; } .mg-contact:hover { background:#e4edff; } .mg-contact.ici { background:#cfe0ff; font-weight:bold; }
+.mg-contact i { width:10px; height:10px; border-radius:50%; background:radial-gradient(circle at 35% 30%,#b9f58c,#3aa516); border:1px solid #2c7d12; flex:none; }
+.mg-contact b { margin-left:auto; background:#f28a1c; color:#fff; border-radius:8px; padding:0 6px; font-size:11px; }
+.mg-pied { display:flex; gap:4px; padding:6px; } .mg-pied input { flex:1; min-width:0; }
+#mg input, #mg textarea { background:#fff; color:#1c2a44; border:1px solid #8ea6d8; border-radius:2px; padding:3px 5px; font:inherit; }
+#mg button { background:linear-gradient(#fdfdfd,#d5e1f7); color:#1c2a44; border:1px solid #6f8cc8; border-radius:3px; padding:3px 9px; font:inherit; cursor:pointer; } #mg button:hover { background:linear-gradient(#fff,#bfd3fb); }
+.mg-outils { display:flex; gap:6px; align-items:center; padding:5px 8px; background:linear-gradient(#e6eefc,#cfdcf5); border-bottom:1px solid #9db6e6; } #mg-etat { margin-left:auto; color:#4b5f86; }
+#mg-fil { flex:1; min-height:0; overflow:auto; background:#fff; margin:8px 8px 0; border:1px solid #9db6e6; padding:8px 10px; line-height:1.5; }
+.mg-qui { color:#7a7a7a; } .mg-qui.moi { color:#1f4fb0; } .mg-dit { margin:0 0 7px 12px; white-space:pre-wrap; word-break:break-word; } .mg-info { color:#8a8a8a; font-style:italic; margin:4px 0; }
+#mg-appel { margin:8px 8px 0; padding:7px 10px; border:1px solid #d9a441; background:linear-gradient(#fff6d8,#ffe7a3); border-radius:3px; font-weight:bold; }
+#mg-appel.sonne { animation:mg-clignote .8s steps(2) infinite; } @keyframes mg-clignote { 50% { background:#ffd24d; } }
+#mg-appel.actif { border-color:#3aa516; background:linear-gradient(#e9ffd9,#c6f2a8); }
+.mg-smileys { padding:4px 9px; font-size:16px; } .mg-smileys span { cursor:pointer; margin-right:4px; }
+.mg-saisie { display:flex; gap:8px; padding:0 8px 8px; } .mg-saisie textarea { flex:1; height:58px; resize:none; } .mg-saisie button { width:86px; font-weight:bold; }
+@keyframes mg-wizz { 0%,100% { transform:translate(0,0); } 10% { transform:translate(-9px,5px); } 25% { transform:translate(8px,-6px); } 40% { transform:translate(-7px,-5px); } 55% { transform:translate(9px,6px); } 70% { transform:translate(-6px,4px); } 85% { transform:translate(5px,-4px); } }
+.mg-secoue { animation:mg-wizz .45s linear 2; }
 #t-corps { flex:1; min-height:0; display:flex; gap:10px; }
 #t-gauche { flex:1; min-width:0; display:flex; flex-direction:column; gap:8px; }
-#t-table { flex:64; min-height:0; overflow:auto; border:1px solid var(--trait); border-radius:5px; background:#101216; }
+#t-table { flex:64; min-height:0; overflow:auto; border:1px solid var(--trait); border-radius:5px; background:var(--creux); }
 #t-detail { flex:36; min-height:0; display:flex; gap:8px; }
-#t-detail > * { flex:1 1 0; min-width:0; overflow:auto; border:1px solid var(--trait); border-radius:5px; background:#101216; padding:6px; margin:0; }
+#t-detail > * { flex:1 1 0; min-width:0; overflow:auto; border:1px solid var(--trait); border-radius:5px; background:var(--creux); padding:6px; margin:0; }
 #t-hex { white-space:pre; }
 #t-cote { width:360px; flex:none; overflow:auto; display:flex; flex-direction:column; gap:8px; }
 table { border-collapse:collapse; width:100%; }
 th { position:sticky; top:0; background:var(--panneau); text-align:left; padding:3px 6px; color:var(--douce); font-weight:normal; }
 td { padding:1px 6px; white-space:nowrap; }
-tr.ligne { cursor:pointer; } tr.ligne:hover { background:#1d222b; } tr.choisie { background:#2a3340 !important; }
+tr.ligne { cursor:pointer; } tr.ligne:hover { background:var(--survol); } tr.choisie { background:rgba(224,106,0,.22) !important; }
 td.UL { color:var(--jaune); } td.DL { color:var(--bleu); }
 details { margin-left:12px; } summary { cursor:pointer; } .champ { margin-left:26px; } .champ i { color:var(--douce); font-style:normal; }
 details.couche > summary { font-weight:bold; color:var(--accent); }
 /* Spectres */
 #s-corps { flex:1; min-height:0; display:grid; grid-template-columns:1fr 1fr; gap:10px; }
-#s-corps > div { position:relative; min-height:0; background:#101216; border:1px solid var(--trait); border-radius:5px; }
+#s-corps > div { position:relative; min-height:0; background:var(--creux); border:1px solid var(--trait); border-radius:5px; }
 #s-corps canvas { position:absolute; inset:0; width:100%; height:100%; }
 #c-sortie, #j-texte, #m-texte { flex:1; min-height:0; }
 </style>
@@ -72,6 +98,8 @@ details.couche > summary { font-weight:bold; color:var(--accent); }
   <button data-p="trames">Trames</button>
   <h2>Reseau</h2>
   <button data-p="coeur">Coeur de reseau</button>
+  <h2>Telephone</h2>
+  <button data-p="sms">Messager <span id="sms-nb"></span></button>
 </nav>
 <main>
 
@@ -134,11 +162,33 @@ details.couche > summary { font-weight:bold; color:var(--accent); }
   </div>
 </section>
 
+<section id="p-sms">
+  <header><h2>Messager</h2><p>les SMS du telephone du banc, facon messagerie instantanee des annees 2000 : chaque numero est un contact</p></header>
+  <div id="mg">
+    <div id="mg-liste" class="mg-fen">
+      <div class="mg-titre"><span>&#9786; Contacts</span><span class="mg-x">_ &#9633; &times;</span></div>
+      <div id="mg-moi"></div>
+      <div class="mg-groupe">&#9662; En ligne sur le reseau</div>
+      <div id="mg-contacts"></div>
+      <div class="mg-pied"><input id="mg-nouveau" placeholder="ajouter un numero"><button id="mg-ajouter">+</button></div>
+    </div>
+    <div id="mg-conv" class="mg-fen">
+      <div class="mg-titre"><span id="mg-avec">Conversation</span><span class="mg-x">_ &#9633; &times;</span></div>
+      <div class="mg-outils"><button id="mg-appeler" title="le telephone du banc appelle ce contact">&#9742; Appeler</button><button id="mg-decrocher" style="display:none">&#9742; Decrocher</button><button id="mg-raccrocher" style="display:none">&#10006; Raccrocher</button><button id="mg-wizz" title="secoue la fenetre">&#9889; Wizz</button><button id="mg-vider" title="vide toutes les conversations (sms.txt du telephone)">Effacer</button><span id="mg-etat"></span></div>
+      <div id="mg-appel" style="display:none"></div>
+      <div id="mg-fil"></div>
+      <div class="mg-smileys"></div>
+      <div class="mg-saisie"><textarea id="mg-texte" maxlength="160" placeholder="Tapez votre message ici..."></textarea><button id="mg-envoyer">Envoyer</button></div>
+    </div>
+  </div>
+</section>
+
 <section id="p-coeur">
-  <header><h2>Coeur de reseau</h2><p>la console VTY d un demon du coeur, ou du mobile</p></header>
+  <header><h2>Coeur de reseau</h2><p>la console VTY d un demon du coeur, ou du mobile : une session tenue ouverte, comme un telnet (ce que le demon ecrit de lui meme, un SMS ou un appel qui arrive, s affiche)</p></header>
   <div class="barre"><select id="c-demon"></select>
-    <input id="c-cmd" placeholder="show ..." size="50"><button class="b" id="c-go">Envoyer</button><button class="b on" id="c-suivre" title="une commande « show » est renvoyee toutes les 2 secondes">Actualiser</button><span id="c-heure" class="pousse"></span>
+    <input id="c-cmd" placeholder="show ...   (Tab ou ? : completion)" size="50" autocomplete="off" spellcheck="false"><button class="b" id="c-go">Envoyer</button><span id="c-heure" class="pousse"></span>
     <span id="c-raccourcis" class="barre"></span></div>
+  <div id="c-mots" class="mono" style="font-size:12px;margin:0 0 6px;display:none"></div>
   <pre id="c-sortie"></pre>
 </section>
 </main>
@@ -148,8 +198,8 @@ const $ = id => document.getElementById(id);
 const api = (chemin, corps) => fetch(chemin, corps === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json"},
                                      body:JSON.stringify(corps)}).then(r => r.json());
 const txt = (el, t) => { el.textContent = t; return el; };
-const FAMILLES = {SI:["#6f8fb8","System Information"], PAG:["#8b94a5","Paging"], RR:["#89b4fa","RR / LAPDm"], MM:["#cba6f7","MM"], CC:["#a6e3a1","CC (appel)"], SMS:["#f9e2af","SMS"], GPRS:["#94e2d5","GPRS"], LTE:["#74c7ec","4G"], SCTP:["#7f849c","SCTP"], SS7:["#fab387","SS7"], BSSAP:["#f5c2e7","BSSAP / DTAP"], MAP:["#f38ba8","MAP / GSUP"], VOIX:["#b8e07a","MGCP / SIP / RTP"], GSM:["#c9ccd3","autre"]};
-const SENS = {UL:"#e5a50a", DL:"#3584e4"};
+const FAMILLES = {SI:["#3d5f8f","System Information"], PAG:["#5b6475","Paging"], RR:["#1f4fb0","RR / LAPDm"], MM:["#7a2fc0","MM"], CC:["#1c7a2e","CC (appel)"], SMS:["#9a6a00","SMS"], GPRS:["#0f7f72","GPRS"], LTE:["#0b6f9e","4G"], SCTP:["#5a607a","SCTP"], SS7:["#c05a00","SS7"], BSSAP:["#b0308c","BSSAP / DTAP"], MAP:["#c21d4a","MAP / GSUP"], VOIX:["#4f7d0a","MGCP / SIP / RTP"], GSM:["#000000","autre"]};
+const SENS = {UL:"#e06a00", DL:"#1f4fb0"};
 function famille(proto, info) {   // the same rule as osmo_gtk_style.famille
   const p = (proto || "").toUpperCase(), i = (info || "").toUpperCase(), a = (l, x) => l.some(m => x.includes(m));
   if (a(["LTE","NAS-EPS","S1AP","GTP","DIAMETER"], p)) return "LTE";
@@ -167,14 +217,14 @@ function famille(proto, info) {   // the same rule as osmo_gtk_style.famille
   if (i.includes("(RR)") || p.includes("LAPDM") || p === "RR" || p === "DTAP") return "RR";
   return "GSM";
 }
-const ANSI = ["#5c6370","#f38ba8","#a6e3a1","#f9e2af","#89b4fa","#cba6f7","#94e2d5","#c9ccd3"], ANSI_VIF = ["#7f849c","#ff9bb0","#b8f0b0","#ffe9b8","#a9c8ff","#dcbcff","#aef0e4","#ffffff"];
-const BALISES = ["#89b4fa","#a6e3a1","#f9e2af","#cba6f7","#94e2d5","#fab387","#f5c2e7","#74c7ec","#b8e07a","#f38ba8"], BALISE_FIXE = {jalon:"#ffd75f", erreur:"#f38ba8", err:"#f38ba8", error:"#f38ba8", ok:"#a6e3a1", attention:"#fab387", warn:"#fab387"};
+const ANSI = ["#555b66","#c21d4a","#1c7a2e","#9a6a00","#1f4fb0","#7a2fc0","#0f7f72","#000000"], ANSI_VIF = ["#5a607a","#d0224f","#1f8a33","#b07a00","#2a5fd0","#8a3fd0","#128f80","#000000"];
+const BALISES = ["#1f4fb0","#1c7a2e","#9a6a00","#7a2fc0","#0f7f72","#c05a00","#b0308c","#0b6f9e","#4f7d0a","#c21d4a"], BALISE_FIXE = {jalon:"#e06a00", erreur:"#c21d4a", err:"#c21d4a", error:"#c21d4a", ok:"#1c7a2e", attention:"#c05a00", warn:"#c05a00"};
 function balises(frag, t) {   // our own marks in the logs, « [jalon] », « [bsp] », « [ul-dedie] »: one colour per name, always the same
   const re = /\[([A-Za-z][A-Za-z0-9_:+.-]{1,18})\]/g; let pos = 0, m;
   while ((m = re.exec(t))) {
     if (m.index > pos) frag.append(t.slice(pos, m.index)); pos = re.lastIndex;
     const n = m[1].toLowerCase(), fam = n.split(/[-_:.]/)[0]; let h = 0; for (const c of fam) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-    const e = document.createElement("span"); e.style.color = BALISE_FIXE[n] || BALISE_FIXE[fam] || BALISES[h % BALISES.length]; if (fam === "jalon") e.style.fontWeight = "bold"; e.textContent = m[0]; frag.append(e);
+    const e = document.createElement("span"); e.style.color = BALISE_FIXE[n] || BALISE_FIXE[fam] || BALISES[h % BALISES.length]; e.style.fontWeight = "bold"; e.textContent = m[0]; frag.append(e);
   }
   if (pos < t.length) frag.append(t.slice(pos));
 }
@@ -200,8 +250,71 @@ document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
   page = b.dataset.p;
   document.querySelectorAll("nav button").forEach(x => x.classList.toggle("ici", x === b));
   document.querySelectorAll("section").forEach(s => s.classList.toggle("ici", s.id === "p-" + page));
-  ({etat:etat, machine:machine, journaux:journal, coeur:coeurInit, trames:tramesInit}[page] || (() => {}))();
+  ({etat:etat, machine:machine, journaux:journal, coeur:coeurInit, trames:tramesInit, sms:sms}[page] || (() => {}))();
 });
+
+// ── Messager: the SMS of the phone as conversations, one contact per number (read every 2 s on every page) ──
+let mgMessages = [], mgAvec = "", mgLus = {}, mgAjoutes = [], mgCle = "", mgMoi = "", mgPremier = true;
+const mgHeure = t => new Date(t * 1000).toTimeString().slice(0, 5);
+function mgDessiner() {
+  const nums = [...new Set(mgMessages.map(m => m.num).concat(mgAjoutes))].filter(Boolean);
+  if (!mgAvec && nums.length) mgAvec = mgMessages.length ? mgMessages[mgMessages.length - 1].num : nums[0];
+  const nonLus = n => mgMessages.filter(m => m.num === n && m.sens === "recu").length - (mgLus[n] || 0);
+  if (page === "sms" && mgAvec) mgLus[mgAvec] = mgMessages.filter(m => m.num === mgAvec && m.sens === "recu").length;
+  $("mg-contacts").replaceChildren(...nums.map(n => { const c = el("div", "mg-contact" + (n === mgAvec ? " ici" : "")); c.append(el("i"), el("span", "", n));
+    if (nonLus(n) > 0) c.append(el("b", "", String(nonLus(n)))); c.onclick = () => { mgAvec = n; mgCle = ""; mgDessiner(); $("mg-texte").focus(); }; return c; }));
+  const total = nums.reduce((a, n) => a + Math.max(0, nonLus(n)), 0);
+  txt($("sms-nb"), total ? "(" + total + ")" : ""); $("sms-nb").style.color = "#e06a00"; $("sms-nb").style.fontWeight = "bold";
+  $("mg-moi").replaceChildren(document.createTextNode("Telephone du banc" + (mgMoi ? " (" + mgMoi + ")" : "")), el("small", "", "connecte au reseau GSM du banc"));
+  txt($("mg-avec"), mgAvec ? "Conversation avec " + mgAvec : "Conversation");
+  const fil = mgMessages.filter(m => m.num === mgAvec), cle = mgAvec + "|" + fil.length;
+  if (cle === mgCle) return; mgCle = cle;
+  const boite = $("mg-fil"), enfants = [];
+  if (!mgAvec) enfants.push(el("div", "mg-info", "Aucune conversation. Ajoutez un numero a gauche, ou attendez un SMS."));
+  else if (!fil.length) enfants.push(el("div", "mg-info", "Vous n avez encore rien echange avec " + mgAvec + "."));
+  for (const m of fil) { const moi = m.sens === "envoye";
+    enfants.push(el("div", "mg-qui" + (moi ? " moi" : ""), (moi ? "Vous" : m.num) + " dit (" + mgHeure(m.t) + ") :"), el("div", "mg-dit", m.texte)); }
+  boite.replaceChildren(...enfants); boite.scrollTop = boite.scrollHeight;
+}
+function sms(d) {
+  (d ? Promise.resolve(d) : api("api/sms")).then(d => {
+    if (!d.messages) return;
+    const avant = mgMessages.filter(m => m.sens === "recu").length;
+    mgMessages = d.messages; mgMoi = d.moi || mgMoi;
+    if (d.appel !== undefined) mgAppel(d.appel);
+    if (mgPremier) { mgPremier = false; for (const m of mgMessages) if (m.sens === "recu") mgLus[m.num] = (mgLus[m.num] || 0) + 1; }
+    else if (mgMessages.filter(m => m.sens === "recu").length > avant && page === "sms") mgSecouer();
+    mgDessiner();
+  }).catch(() => {});
+}
+let mgEtatAppel = "", mgAppelVers = "", mgDebut = 0;
+function mgAppel(e) {      // the call control state of the phone, as its VTY gives it
+  const b = $("mg-appel"), entrant = e === "CALL_RECEIVED" || e === "CALL_PRESENT", actif = e === "ACTIVE";
+  if (e !== mgEtatAppel) { if (entrant && page === "sms") mgSecouer(); if (actif) mgDebut = Date.now(); if (!e) mgAppelVers = ""; mgEtatAppel = e; }
+  const d = Math.floor((Date.now() - mgDebut) / 1000), duree = Math.floor(d / 60) + ":" + String(d % 60).padStart(2, "0");
+  b.style.display = e ? "" : "none"; b.className = entrant ? "sonne" : actif ? "actif" : "";
+  txt(b, !e ? "" : entrant ? "☎ Appel entrant sur le telephone du banc..." : actif ? "☎ En communication" + (mgAppelVers ? " avec " + mgAppelVers : "") + "  " + duree
+      : "☎ Appel" + (mgAppelVers ? " vers " + mgAppelVers : "") + " : " + ({CALL_DELIVERED: "ca sonne la-bas", MO_CALL_PROC: "en cours d etablissement", CALL_INIT: "numerotation", DISCONNECT_REQ: "fin", RELEASE_REQ: "fin"}[e] || e));
+  $("mg-appeler").style.display = e ? "none" : ""; $("mg-decrocher").style.display = entrant ? "" : "none"; $("mg-raccrocher").style.display = e ? "" : "none";
+}
+const mgTel = (action, vers) => api("api/appel", {action, vers}).then(d => { txt($("mg-etat"), d.erreur || ""); sms(); });
+$("mg-appeler").onclick = () => { if (!mgAvec) return txt($("mg-etat"), "choisissez d abord un contact"); mgAppelVers = mgAvec; mgTel("appeler", mgAvec); };
+$("mg-decrocher").onclick = () => mgTel("decrocher"); $("mg-raccrocher").onclick = () => mgTel("raccrocher");
+function mgSecouer() { const f = $("mg-conv"); f.classList.remove("mg-secoue"); void f.offsetWidth; f.classList.add("mg-secoue"); }
+function mgEnvoyer(texte) {
+  texte = (texte || $("mg-texte").value).trim(); if (!texte) return;
+  if (!mgAvec) return txt($("mg-etat"), "choisissez d abord un contact");
+  txt($("mg-etat"), "envoi...");
+  api("api/sms", {vers: mgAvec, texte}).then(d => { txt($("mg-etat"), d.erreur || "remis au telephone a " + new Date().toTimeString().slice(0, 5)); if (!d.erreur) { $("mg-texte").value = ""; mgCle = ""; sms(d); } });
+}
+setInterval(() => { if (!document.hidden) sms(); }, 2000); sms();
+$("mg-envoyer").onclick = () => mgEnvoyer();
+$("mg-texte").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); mgEnvoyer(); } };
+$("mg-wizz").onclick = () => { mgSecouer(); mgEnvoyer("*** Wizz ! ***"); };
+$("mg-vider").onclick = () => api("api/sms", {vider: true}).then(d => { mgLus = {}; mgCle = ""; txt($("mg-etat"), d.erreur || "conversations effacees"); sms(d); });
+$("mg-ajouter").onclick = () => { const n = $("mg-nouveau").value.replace(/[^0-9+]/g, ""); if (!n) return; if (!mgAjoutes.includes(n)) mgAjoutes.push(n); mgAvec = n; mgCle = ""; $("mg-nouveau").value = ""; mgDessiner(); $("mg-texte").focus(); };
+$("mg-nouveau").onkeydown = e => { if (e.key === "Enter") $("mg-ajouter").onclick(); };
+[":-)", ";-)", ":-D", ":-P", ":-(", ":-O", "<3", "(8)"].forEach(x => { const b = el("span", "", x); b.style.fontSize = "12px"; b.onclick = () => { $("mg-texte").value += x + " "; $("mg-texte").focus(); }; document.querySelector(".mg-smileys").append(b); });
 
 // ── Vue d ensemble ───────────────────────────────────────────────────────────
 let dernierEtat = null;
@@ -248,51 +361,76 @@ setInterval(() => { if (page === "journaux" && $("j-suivre").checked) journal();
 
 // ── Coeur de reseau: the VTY ─────────────────────────────────────────────────
 function coeurInit() {
-  if ($("c-demon").options.length || !dernierEtat) return;
+  if ($("c-demon").options.length) return terminal();
+  if (!dernierEtat) return setTimeout(() => { if (page === "coeur") coeurInit(); }, 500);
   dernierEtat.coeur.filter(c => c.vty).forEach(c => { const o = el("option", "", c.nom + " (" + c.proc + ", " + c.vty + ")"); o.value = c.vty; $("c-demon").append(o); });
   const o = el("option", "", "mobile (couche 2/3, " + dernierEtat.mobile_vty + ")"); o.value = dernierEtat.mobile_vty; $("c-demon").append(o);
   ["show version", "show stats", "show bts", "show subscriber cache", "show ms"].forEach(c => { const b = el("button", "b", c); b.onclick = () => { $("c-cmd").value = c; vty(); }; $("c-raccourcis").append(b); });
+  terminal();
+}
+let termPort = 0, termPos = 0, termTexte = "", termTour = 0;
+function terminal() {      // follows the VTY session of the chosen daemon, as a telnet would
+  const port = +$("c-demon").value; if (!port) return;
+  if (port !== termPort) { termPort = port; termPos = 0; termTexte = ""; couleurs($("c-sortie"), ""); }
+  const tour = ++termTour;
+  const boucle = () => {
+    if (tour !== termTour || page !== "coeur") return;
+    fetch("api/terminal?port=" + port + "&pos=" + termPos).then(r => r.json()).then(d => {
+      if (tour !== termTour) return;
+      if (d.texte) { termPos = d.pos; termTexte = (termTexte + d.texte).slice(-150000);
+        const p = $("c-sortie"), bas = p.scrollTop + p.clientHeight >= p.scrollHeight - 30; couleurs(p, termTexte); if (bas) p.scrollTop = p.scrollHeight;
+        txt($("c-heure"), new Date().toTimeString().slice(0, 8)); }
+      else if (d.pos !== undefined) termPos = d.pos;
+      setTimeout(boucle, d.erreur ? 3000 : 50);
+    }).catch(() => setTimeout(boucle, 3000));
+  };
+  boucle();
 }
 function vty() {
   const cmd = $("c-cmd").value.trim(); if (!cmd) return;
-  const port = +$("c-demon").value, montre = /^(show|sh)\b/i.test(cmd);
-  vtySuivi = montre ? {port, cmd} : null;      // only a « show » is sent again: anything else acts once
-  api("api/vty", {port, cmd}).then(d => vtyRecu(cmd, d, montre));
+  api("api/terminal", {port: +$("c-demon").value, cmd}).then(d => { if (d.erreur) txt($("c-heure"), d.erreur); });
+  $("c-cmd").select();
 }
-let vtySuivi = null, vtyActualise = true, vtyOccupe = false;
-function vtyRecu(cmd, d, remplace) {
-  const p = $("c-sortie"), t = "> " + cmd + "\n" + (d.texte || d.erreur || "") + "\n";
-  if (remplace) { const haut = p.scrollTop; couleurs(p, t); p.scrollTop = haut; txt($("c-heure"), new Date().toTimeString().slice(0, 8)); }
-  else { p.append(t); p.scrollTop = p.scrollHeight; }
-}
-$("c-suivre").onclick = () => { vtyActualise = !vtyActualise; $("c-suivre").classList.toggle("on", vtyActualise); };
-$("c-demon").onchange = () => { vtySuivi = null; };
-setInterval(() => {
-  if (!vtyActualise || !vtySuivi || vtyOccupe || document.hidden || $("p-coeur").offsetParent === null) return;
-  const s = vtySuivi; vtyOccupe = true;
-  api("api/vty", {port: s.port, cmd: s.cmd}).then(d => { if (vtySuivi === s) vtyRecu(s.cmd, d, true); }).finally(() => { vtyOccupe = false; });
-}, 2000);
+$("c-demon").onchange = terminal;
 $("c-go").onclick = vty;
-$("c-cmd").onkeydown = e => { if (e.key === "Enter") vty(); };
+function vtyCompleter() {   // Tab, as in a telnet: what the VTY offers after what is typed (its « ? »)
+  const champ = $("c-cmd"), debut = champ.value;
+  api("api/vty", {port: +$("c-demon").value, completer: debut}).then(d => {
+    if (champ.value !== debut) return;
+    const mots = (d.mots || []), vrais = mots.filter(m => /^[A-Za-z0-9_.:-]+$/.test(m[0])), boite = $("c-mots");
+    const tete = debut.replace(/\S*$/, ""), fin = debut.slice(tete.length);
+    if (vrais.length === 1 && mots.length === 1) champ.value = tete + vrais[0][0] + " ";
+    else if (vrais.length > 1) { let c = vrais[0][0]; for (const m of vrais) while (!m[0].startsWith(c)) c = c.slice(0, -1); if (c.length > fin.length) champ.value = tete + c; }
+    boite.replaceChildren(...mots.map(m => { const l = el("div"), w = el("span", "", m[0].padEnd(22) + " "); w.style.color = "var(--accent)"; w.style.whiteSpace = "pre"; w.style.cursor = "pointer";
+      w.onclick = () => { if (/^[A-Za-z0-9_.:-]+$/.test(m[0])) { champ.value = tete + m[0] + " "; champ.focus(); vtyCompleter(); } }; l.append(w, m[1]); return l; }));
+    boite.style.display = mots.length ? "" : "none";
+  });
+}
+$("c-cmd").onkeydown = e => {
+  if (e.key === "Enter") { $("c-mots").style.display = "none"; vty(); }
+  else if (e.key === "Tab" || e.key === "?") { e.preventDefault(); vtyCompleter(); }
+};
 
 // ── Spectres: the curve, and its waterfall (turbo) when asked ────────────────
 const TURBO = (() => { const p = [[.19,.07,.23],[.27,.45,.91],[.10,.84,.80],[.64,.99,.24],[.98,.73,.22],[.93,.30,.07],[.48,.02,.01]], o = [];
   for (let i = 0; i < 256; i++) { const t = i / 255 * (p.length - 1), k = Math.min(Math.floor(t), p.length - 2), f = t - k;
     o.push([0,1,2].map(j => Math.round(255 * (p[k][j] * (1 - f) + p[k+1][j] * f)))); } return o; })();
-const LIGNES = 220, DYN = 60, eaux = {};
+const LIGNES = 220, DYN = 80, HAUT_DB = 40, eaux = {};
 let eau = false, sOccupe = false;
 $("s-eau").onclick = () => { eau = !eau; $("s-eau").classList.toggle("on", eau); };
 function spectre(id, j, titre) {
   const c = $("s-" + id), w = c.width = c.clientWidth, h = c.height = c.clientHeight, x = c.getContext("2d");
-  x.fillStyle = "#101216"; x.fillRect(0, 0, w, h);
+  x.fillStyle = "#f4f6fa"; x.fillRect(0, 0, w, h);
   const hc = eau ? Math.round(h * .42) : h - 4, psd = j.psd;
-  x.strokeStyle = "#2c313a"; x.lineWidth = 1; x.beginPath();
+  x.strokeStyle = "rgba(18,38,92,.18)"; x.lineWidth = 1; x.beginPath();
   for (let i = 1; i < 4; i++) { x.moveTo(0, hc * i / 4 + .5); x.lineTo(w, hc * i / 4 + .5); }
   x.moveTo(w / 2 + .5, 0); x.lineTo(w / 2 + .5, hc); x.stroke();
   let note = j.error || "";
   if (psd) {
-    const haut = Math.max(...psd), bas = haut - DYN, n = psd.length;
-    x.strokeStyle = "#57c7ff"; x.lineWidth = 1.2; x.beginPath();
+    // a fixed scale, the same for both carriers: a silent one lies at the bottom, instead of being
+    // stretched up to the top as if it were a signal (the top only moves up for a stronger carrier)
+    const haut = Math.max(HAUT_DB, Math.ceil(Math.max(...psd) / 10) * 10), bas = haut - DYN, n = psd.length;
+    x.strokeStyle = "#e06a00"; x.lineWidth = 1.5; x.beginPath();
     for (let px = 0; px < w; px++) { const a = Math.floor(px * n / w), b = Math.max(a + 1, Math.floor((px + 1) * n / w)); let v = -1e9;
       for (let k = a; k < b; k++) if (psd[k] > v) v = psd[k];
       x.lineTo(px, hc - 2 - (hc - 34) * Math.max(0, Math.min(1, (v - bas) / DYN))); }
@@ -307,8 +445,8 @@ function spectre(id, j, titre) {
     if (eau) x.drawImage(e, 0, hc + 2, w, h - hc - 2);
     note = "ARFCN " + j.arfcn + "  ·  " + j.mhz.toFixed(1) + " MHz  ·  ± " + (j.rate / 2000).toFixed(0) + " kHz  ·  " + bas.toFixed(0) + " a " + haut.toFixed(0) + " dB";
   }
-  x.fillStyle = "#e6e8ec"; x.font = "12px system-ui"; x.fillText(titre, 6, 14);
-  x.fillStyle = "#9aa3b2"; x.font = "10.5px system-ui"; x.fillText(note, 6, 28);
+  x.fillStyle = "#000"; x.font = "bold 12px system-ui"; x.fillText(titre, 6, 14);
+  x.fillStyle = "#33405c"; x.font = "10.5px system-ui"; x.fillText(note, 6, 28);
 }
 setInterval(() => {
   if (page !== "spectres" || sOccupe) return;

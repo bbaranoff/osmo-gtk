@@ -96,6 +96,46 @@ def _ecoute(port):
         return False
 
 
+def vty_completer(port, debut, delai=2.0):
+    """What the Osmocom VTY 127.0.0.1:port offers after `debut` (its « ? »): [(word, help)], or None.
+    Asked in the enable node, as vty() runs its commands there. Nothing is executed: the line is
+    erased (Ctrl-U) before the connection is closed."""
+    invite = re.compile(rb"[\w.-]+(\([\w-]+\))?[>#] ")
+
+    def lire(sk, fin_sur_invite=True, duree=delai):
+        buf, fin = b"", time.monotonic() + duree
+        while time.monotonic() < fin:
+            try:
+                d = sk.recv(65536)
+            except socket.timeout:
+                if buf and not fin_sur_invite:
+                    break
+                continue
+            if not d:
+                break
+            buf += d
+            if fin_sur_invite and invite.search(buf[-80:]):
+                break
+        return buf
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=delai) as sk:
+            sk.settimeout(0.25)
+            lire(sk)
+            sk.sendall(b"enable\r\n")
+            lire(sk)
+            sk.sendall(debut.replace("?", "").replace("\n", " ").encode("utf-8", "replace") + b"?")
+            brut = lire(sk, False, 1.2)
+            sk.sendall(b"\x15")
+    except OSError:
+        return None
+    mots = []
+    for l in re.sub(rb"\xff[\xfb-\xfe].", b"", brut).decode("utf-8", "replace").replace("\r", "").split("\n"):
+        m = re.match(r"^  (\S+)(?:\s{2,}(.*))?$", l)
+        if m and not invite.search(l.encode()):
+            mots.append((m.group(1), (m.group(2) or "").strip()))
+    return mots
+
+
 def vty(port, commandes, delai=3.0):
     """The commands on the Osmocom VTY 127.0.0.1:port (after « enable »); the text, or None."""
     invite = re.compile(rb"[\w.-]+(\([\w-]+\))?[>#] $")
@@ -828,9 +868,21 @@ class Spectres:
 
     def sources(self):
         c = cellule()
-        return {"cellule": {"arfcn": c[0], "dl": c[1], "ul": c[2]} if c else None, "radio": _ecoute(RADIO_PORT),
+        return {"cellule": {"arfcn": c[0], "dl": c[1], "ul": c[2]} if c else None, "radio": self.radio_la(),
                 "sources": [{"id": k, "label": v, "mhz": c[1 if k == "dl" else 2] if c else None,
                              "chemin": "rtl_tcp=127.0.0.1:%d" % RADIO_PORT} for k, v in self.NOMS.items()]}
+
+    def radio_la(self):
+        """Is the radio of the interface listening? Read in /proc/net/tcp, NOT by connecting: the
+        radio takes every connection as a receiver and builds its I/Q for it, so that a test by
+        connection, asked at every refresh of the page, gave it five ghost clients a second."""
+        if any(e.vivant and not e.erreur for e in self.ecoutes.values()):
+            return True
+        try:
+            with open("/proc/net/tcp") as f:
+                return any(l.split()[1].endswith(":%04X" % RADIO_PORT) and l.split()[3] == "0A" for l in list(f)[1:])
+        except (OSError, IndexError):
+            return False
 
     def fermer(self):
         with self.verrou:
@@ -871,6 +923,9 @@ class Spectres:
             o = np.frombuffer(brut[fin - n * 2 * FFT_NFFT:fin], dtype=np.uint8)
             o = (o.astype(np.float32) - 127.5) / 127.5
             iq = (o[0::2] + 1j * o[1::2]).reshape(n, FFT_NFFT)
+            # 8-bit samples rest on 127 or 128, never on 127.5: a silent carrier (a phone that does not
+            # transmit) would show that offset as a spike on the centre. The mean is taken out.
+            iq = iq - iq.mean()
             p = (np.abs(np.fft.fftshift(np.fft.fft(iq * self.fenetre, axis=1), axes=1)) ** 2).mean(axis=0)
             db = 10 * np.log10(p + 1e-12)
             now, avant = time.time(), self.moy.get(ident)

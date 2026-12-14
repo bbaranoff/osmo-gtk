@@ -123,6 +123,176 @@ def etat_du_banc():
 PAS_COULEUR = re.compile(r"\x1b\[[0-9;?]*[A-ln-zA-Z@`~]|\x1b[()][A-Z0-9]|\x1b[=>]|\r")
 
 
+FIL = {"n": None, "messages": [], "verrou": threading.Lock()}
+FIL_FICHIER = "/var/tmp/osmo-web-messages.json"
+
+
+def fil(envoye=None, vider=False):
+    """The conversation of the phone: the SMS it received (sms.txt has no time: the moment they are
+    first seen is kept) and those sent from here, in order. [{"sens", "num", "texte", "t"}]."""
+    with FIL["verrou"]:
+        if FIL["n"] is None:
+            try:
+                with open(FIL_FICHIER) as f:
+                    d = json.load(f)
+                FIL["n"], FIL["messages"] = int(d["n"]), list(d["messages"])
+            except (OSError, ValueError, KeyError, TypeError):
+                FIL["n"], FIL["messages"] = 0, []
+        avant = (FIL["n"], len(FIL["messages"]))
+        if vider:
+            try:
+                open(fichier_sms(), "w").close()
+            except OSError:
+                pass
+            FIL["n"], FIL["messages"] = 0, []
+        recus = sms_recus(2000)
+        if len(recus) < FIL["n"]:           # sms.txt was emptied elsewhere
+            FIL["n"] = 0
+        for m in recus[FIL["n"]:]:
+            FIL["messages"].append({"sens": "recu", "num": m["de"], "texte": m["texte"], "t": time.time()})
+        FIL["n"] = len(recus)
+        if envoye:
+            FIL["messages"].append({"sens": "envoye", "num": envoye[0], "texte": envoye[1], "t": time.time()})
+        del FIL["messages"][:-500]
+        if avant != (FIL["n"], len(FIL["messages"])) or vider:
+            try:
+                with open(FIL_FICHIER + ".tmp", "w") as f:
+                    json.dump({"n": FIL["n"], "messages": FIL["messages"]}, f)
+                os.replace(FIL_FICHIER + ".tmp", FIL_FICHIER)
+            except OSError:
+                pass
+        return list(FIL["messages"])
+
+
+class Terminal:
+    """A VTY session kept open, as a telnet would: what the daemon writes by itself (the mobile says
+    an SMS or a call has come in) is read as it comes, and kept for the browsers that follow it."""
+    tous, verrou = {}, threading.Lock()
+
+    @classmethod
+    def de(cls, port):
+        with cls.verrou:
+            t = cls.tous.get(port)
+            if t is None or (t.mort and time.monotonic() - t.ne > 3):     # a dead one is retried, not in a loop
+                t = cls.tous[port] = cls(port)
+            t.vu = time.monotonic()
+            return t
+
+    def __init__(self, port):
+        self.port, self.texte, self.debut, self.mort, self.vu, self.sk = port, "", 0, False, time.monotonic(), None
+        self.ne = time.monotonic()
+        self.cond = threading.Condition()
+        threading.Thread(target=self._lire, daemon=True).start()
+
+    def _ajouter(self, t):
+        with self.cond:
+            self.texte += t
+            if len(self.texte) > 300000:
+                self.debut += len(self.texte) - 200000
+                self.texte = self.texte[-200000:]
+            self.cond.notify_all()
+
+    def _lire(self):
+        import socket
+        try:
+            self.sk = socket.create_connection(("127.0.0.1", self.port), timeout=3)
+            self.sk.settimeout(1.0)
+            self.sk.sendall(b"enable\r\nterminal length 0\r\n")
+            while time.monotonic() - self.vu < 120:          # nobody follows it any more: closed
+                try:
+                    d = self.sk.recv(65536)
+                except socket.timeout:
+                    continue
+                if not d:
+                    break
+                d = re.sub(rb"\xff[\xfb-\xfe].|\xff[\xf0-\xfa]", b"", d)
+                self._ajouter(PAS_COULEUR.sub("", d.decode("utf-8", "replace")))
+        except OSError as e:
+            self._ajouter("[VTY %d : %s]\n" % (self.port, e))
+        self.mort = True
+        try:
+            self.sk and self.sk.close()
+        except OSError:
+            pass
+        self._ajouter("[session VTY %d fermee]\n" % self.port)
+
+    def ecrire(self, cmd):
+        try:
+            self.sk.sendall(cmd.encode("utf-8", "replace") + b"\r\n")
+            return True
+        except (OSError, AttributeError):
+            self.mort = True
+            return False
+
+    def depuis(self, pos, attente=0.0):
+        with self.cond:
+            if pos > self.debut + len(self.texte):       # the position of an older session
+                pos = self.debut
+            if attente and pos >= self.debut + len(self.texte):
+                self.cond.wait(attente)
+            pos = max(pos, self.debut)
+            return self.texte[pos - self.debut:], self.debut + len(self.texte)
+
+
+def ports_vty():
+    return {p for _n, _p, p in CORE if p} | {port_mobile()}
+
+
+NUMERO = {"t": 0.0, "v": ""}
+
+
+def numero_du_mobile():
+    """The number of the phone of the bench, as the MSC knows it (asked at most every 20 s)."""
+    if time.monotonic() - NUMERO["t"] > 20:
+        NUMERO["t"] = time.monotonic()
+        port = next((p for n, _p, p in CORE if p and "msc" in n.lower()), 4254)
+        m = re.search(r"MSISDN:\s*(\d+)", moteur.vty(port, ["show subscriber cache"]) or "")
+        NUMERO["v"] = m.group(1) if m else NUMERO["v"]
+    return NUMERO["v"]
+
+
+APPEL = {"t": 0.0, "v": ""}
+
+
+def etat_appel():
+    """The call control state of the phone (« show ms » of mobile, asked at most every second):
+    "" at rest, else CALL_DELIVERED (it rings there), CALL_RECEIVED (it rings here), ACTIVE..."""
+    if time.monotonic() - APPEL["t"] > 1.0:
+        APPEL["t"] = time.monotonic()
+        m = re.search(r"call control state:\s*(\S+)", moteur.vty(port_mobile(), ["show ms"], 1.5) or "")
+        APPEL["v"] = "" if not m or m.group(1) in ("NULL", "IDLE") else m.group(1)
+    return APPEL["v"]
+
+
+def fichier_sms():
+    """Where mobile writes the SMS it receives: sms.txt beside its mobile.cfg, in the home of its user."""
+    import pwd
+    for d in (os.environ.get("HOME") or "", pwd.getpwuid(os.getuid()).pw_dir, "/root"):
+        f = os.path.join(d, ".osmocom/bb/sms.txt")
+        if d and os.path.isfile(f):
+            return f
+    return os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".osmocom/bb/sms.txt")
+
+
+def sms_recus(nombre=60):
+    """The last SMS received by the phone, oldest first: [{"de": number, "texte": text}]."""
+    try:
+        with open(fichier_sms(), "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 65536))
+            lignes = f.read().decode("utf-8", "replace").split("\n")
+    except OSError:
+        return []
+    sms = []
+    for l in lignes:
+        m = re.match(r"^\[SMS from (.*)\]\s*$", l)
+        if m:
+            sms.append({"de": m.group(1), "texte": ""})
+        elif sms and l.strip():
+            sms[-1]["texte"] += ("\n" if sms[-1]["texte"] else "") + l
+    return sms[-nombre:]
+
+
 def environnement():
     """The environment of osmo-all. A systemd service has neither HOME nor TERM, and osmo-all (set -u)
     stops on the first one it reads."""
@@ -254,6 +424,18 @@ class Requete(BaseHTTPRequestHandler):
             txt, source = lire(kind, cible, 600)
             self._json({"texte": PAS_COULEUR.sub("", txt) if txt is not None else "(%s)\n" % absent,
                         "source": source})
+        elif u.path == "/api/terminal":      # what the VTY session wrote since `pos` (waits up to 10 s)
+            q = parse_qs(u.query)
+            try:
+                port, pos = int(q.get("port", ["0"])[0]), int(q.get("pos", ["0"])[0])
+            except ValueError:
+                port, pos = 0, 0
+            if port not in ports_vty():
+                return self._json({"erreur": "port VTY inconnu"}, 400)
+            texte, fin = Terminal.de(port).depuis(pos, 10.0)
+            self._json({"texte": texte, "pos": fin})
+        elif u.path == "/api/sms":
+            self._json({"messages": fil(), "moi": numero_du_mobile(), "appel": etat_appel()})
         elif u.path == "/api/infos":
             from osmo_gtk_infos import infos_texte
             self._json({"texte": infos_texte()})
@@ -279,11 +461,52 @@ class Requete(BaseHTTPRequestHandler):
                 port = 0
             if port not in ports:
                 return self._json({"erreur": "port VTY inconnu"}, 400)
+            if d.get("completer") is not None:      # the « ? » of the VTY: executes nothing
+                mots = moteur.vty_completer(port, str(d.get("completer"))[:400])
+                return self._json({"mots": mots or [], "erreur": None if mots is not None else "pas de reponse"})
             cmd = str(d.get("cmd") or "").strip()[:400]
             if LECTURE and not re.match(r"show\s", cmd):
                 return self._json({"texte": "lecture seule : seules les commandes « show ... » passent\n"})
             r = moteur.vty(port, [cmd]) if cmd else ""
             self._json({"texte": r if r is not None else "VTY %d : pas de reponse (le demon tourne-t-il ?)\n" % port})
+        elif u == "/api/terminal":
+            try:
+                port = int(d.get("port"))
+            except (TypeError, ValueError):
+                port = 0
+            if port not in ports_vty():
+                return self._json({"erreur": "port VTY inconnu"}, 400)
+            cmd = re.sub(r"[\r\n\x00-\x1f]", " ", str(d.get("cmd") or ""))[:400].strip()
+            if LECTURE and not re.match(r"show\s", cmd):
+                return self._json({"erreur": "lecture seule : seules les commandes « show ... » passent"})
+            self._json({"ok": Terminal.de(port).ecrire(cmd)})
+        elif u == "/api/appel":
+            # the phone of the bench calls, answers, hangs up (« call 1 ... » in the VTY of mobile)
+            if LECTURE:
+                return self._json({"erreur": "lecture seule"}, 400)
+            action, vers = d.get("action"), re.sub(r"[^0-9+*#]", "", str(d.get("vers") or ""))[:20]
+            cmd = {"appeler": "call 1 %s" % vers if vers else None, "decrocher": "call 1 answer",
+                   "raccrocher": "call 1 hangup"}.get(action)
+            if not cmd:
+                return self._json({"erreur": "action ou numero manquant"}, 400)
+            r = moteur.vty(port_mobile(), [cmd])
+            APPEL["t"] = 0.0
+            self._json({"erreur": None if r is not None else "le telephone ne repond pas (le banc tourne-t-il ?)",
+                        "texte": r or ""})
+        elif u == "/api/sms":
+            # an SMS sent by the phone of the bench (« sms 1 NUMBER text » in the VTY of mobile)
+            if d.get("vider"):
+                if LECTURE:
+                    return self._json({"erreur": "lecture seule"}, 400)
+                return self._json({"messages": fil(vider=True)})
+            vers = re.sub(r"[^0-9+]", "", str(d.get("vers") or ""))[:20]
+            texte = re.sub(r"[\r\n\x00-\x1f]", " ", str(d.get("texte") or "")).strip()[:160]
+            if LECTURE or not vers or not texte:
+                return self._json({"erreur": "lecture seule" if LECTURE else "numero et texte attendus"}, 400)
+            r = moteur.vty(port_mobile(), ["sms 1 %s %s" % (vers, texte)])
+            if r is None:
+                return self._json({"erreur": "le telephone ne repond pas (le banc tourne-t-il ?)"})
+            self._json({"messages": fil(envoye=(vers, texte))})
         elif u == "/api/banc":
             self._json(banc(d.get("action")))
         else:

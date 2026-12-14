@@ -4,6 +4,7 @@ After=network.target
 
 [Service]
 ExecStart=/usr/local/bin/osmo-web --port 8089 --bind 127.0.0.1 --hote NOM
+KillMode=process
 Restart=on-failure
 RestartSec=3
 

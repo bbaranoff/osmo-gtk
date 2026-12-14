@@ -20,7 +20,8 @@ import osmo_moteur as moteur  # noqa: E402
 
 PERIODE_MS = 200
 LIGNES = 220            # height of a waterfall, in spectra
-DYNAMIQUE = 60.0        # dB shown under the strongest bin
+DYNAMIQUE = 80.0        # dB shown under the top of the scale
+HAUT_DB = 40.0          # the top of the scale, unless a carrier is stronger
 
 
 class Spectre(Gtk.DrawingArea):
@@ -192,7 +193,9 @@ class PageFft(Gtk.Box):
                 continue
             vivants += 1
             v.mhz = j.get("mhz")
-            haut = max(psd)
+            # a fixed scale, the same for both carriers: a silent uplink lies at the bottom instead of
+            # being stretched to the top as if it were a signal (the top only rises for a stronger one)
+            haut = max(HAUT_DB, 10.0 * -(-max(psd) // 10))
             v.poser(psd, haut - DYNAMIQUE, haut, self.pal, j.get("rate"), j.get("arfcn"), "")
         self.l_etat.set_text("%d porteuse(s) sur 2  ·  la radio de l interface (rtl_tcp 127.0.0.1:%d), celle que grgsm ecoute"
                              % (vivants, moteur.RADIO_PORT))
