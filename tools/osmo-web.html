@@ -37,12 +37,15 @@ pre { background:#101216; border:1px solid var(--trait); border-radius:5px; padd
 .pt.ok { background:var(--vert); }
 .erreur { color:var(--rouge); }
 /* Trames: the table takes the larger part, the decoding the rest */
+#t-legende { display:flex; flex-wrap:wrap; gap:4px 12px; font-size:11px; margin:2px 0 6px; }
+#t-legende span::before { content:'\25A0  '; }
 #t-corps { flex:1; min-height:0; display:flex; gap:10px; }
 #t-gauche { flex:1; min-width:0; display:flex; flex-direction:column; gap:8px; }
 #t-table { flex:64; min-height:0; overflow:auto; border:1px solid var(--trait); border-radius:5px; background:#101216; }
 #t-detail { flex:36; min-height:0; display:flex; gap:8px; }
-#t-detail > div { flex:1; min-width:0; overflow:auto; border:1px solid var(--trait); border-radius:5px; background:#101216; padding:6px; }
-#t-cote { width:300px; flex:none; overflow:auto; display:flex; flex-direction:column; gap:8px; }
+#t-detail > * { flex:1 1 0; min-width:0; overflow:auto; border:1px solid var(--trait); border-radius:5px; background:#101216; padding:6px; margin:0; }
+#t-hex { white-space:pre; }
+#t-cote { width:360px; flex:none; overflow:auto; display:flex; flex-direction:column; gap:8px; }
 table { border-collapse:collapse; width:100%; }
 th { position:sticky; top:0; background:var(--panneau); text-align:left; padding:3px 6px; color:var(--douce); font-weight:normal; }
 td { padding:1px 6px; white-space:nowrap; }
@@ -113,6 +116,7 @@ details.couche > summary { font-weight:bold; color:var(--accent); }
     <select id="t-sens"><option value="">UL + DL</option><option>UL</option><option>DL</option></select>
     <span class="pousse" id="t-etat"></span><span id="t-a5"></span>
   </div>
+  <div id="t-legende"></div>
   <div id="t-corps">
     <div id="t-gauche">
       <div id="t-table"><table><thead><tr><th>N</th><th>Heure</th><th>Sens</th><th>Protocole</th><th>Canal</th><th>ARFCN</th>
@@ -144,6 +148,50 @@ const $ = id => document.getElementById(id);
 const api = (chemin, corps) => fetch(chemin, corps === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json"},
                                      body:JSON.stringify(corps)}).then(r => r.json());
 const txt = (el, t) => { el.textContent = t; return el; };
+const FAMILLES = {SI:["#6f8fb8","System Information"], PAG:["#8b94a5","Paging"], RR:["#89b4fa","RR / LAPDm"], MM:["#cba6f7","MM"], CC:["#a6e3a1","CC (appel)"], SMS:["#f9e2af","SMS"], GPRS:["#94e2d5","GPRS"], LTE:["#74c7ec","4G"], SCTP:["#7f849c","SCTP"], SS7:["#fab387","SS7"], BSSAP:["#f5c2e7","BSSAP / DTAP"], MAP:["#f38ba8","MAP / GSUP"], VOIX:["#b8e07a","MGCP / SIP / RTP"], GSM:["#c9ccd3","autre"]};
+const SENS = {UL:"#e5a50a", DL:"#3584e4"};
+function famille(proto, info) {   // the same rule as osmo_gtk_style.famille
+  const p = (proto || "").toUpperCase(), i = (info || "").toUpperCase(), a = (l, x) => l.some(m => x.includes(m));
+  if (a(["LTE","NAS-EPS","S1AP","GTP","DIAMETER"], p)) return "LTE";
+  if (p.includes("SMS") || a(["RP-DATA","CP-DATA","(SMS)"], i)) return "SMS";
+  if (a(["MAP","TCAP","GSUP","CAMEL"], p)) return "MAP";
+  if (a(["BSSGP","GMM","LLC","SNDCP","RLC","GPRS"], p) || p === "NS" || p === "SM" || a(["(GMM)","(SM)","GPRS"], i)) return "GPRS";
+  if (a(["BSSAP","BSSMAP","RANAP","RSL","OML","IPA"], p)) return "BSSAP";
+  if (a(["M3UA","M2UA","M2PA","SUA","SCCP","MTP","ISUP"], p)) return "SS7";
+  if (p.includes("SCTP")) return "SCTP";
+  if (a(["MGCP","SIP","SDP","RTP","RTCP"], p)) return "VOIX";
+  if (i.includes("SYSTEM INFORMATION")) return "SI";
+  if (i.includes("PAGING")) return "PAG";
+  if (i.includes("(CC)") || p === "CC") return "CC";
+  if (i.includes("(MM)") || p === "MM") return "MM";
+  if (i.includes("(RR)") || p.includes("LAPDM") || p === "RR" || p === "DTAP") return "RR";
+  return "GSM";
+}
+const ANSI = ["#5c6370","#f38ba8","#a6e3a1","#f9e2af","#89b4fa","#cba6f7","#94e2d5","#c9ccd3"], ANSI_VIF = ["#7f849c","#ff9bb0","#b8f0b0","#ffe9b8","#a9c8ff","#dcbcff","#aef0e4","#ffffff"];
+const BALISES = ["#89b4fa","#a6e3a1","#f9e2af","#cba6f7","#94e2d5","#fab387","#f5c2e7","#74c7ec","#b8e07a","#f38ba8"], BALISE_FIXE = {jalon:"#ffd75f", erreur:"#f38ba8", err:"#f38ba8", error:"#f38ba8", ok:"#a6e3a1", attention:"#fab387", warn:"#fab387"};
+function balises(frag, t) {   // our own marks in the logs, « [jalon] », « [bsp] », « [ul-dedie] »: one colour per name, always the same
+  const re = /\[([A-Za-z][A-Za-z0-9_:+.-]{1,18})\]/g; let pos = 0, m;
+  while ((m = re.exec(t))) {
+    if (m.index > pos) frag.append(t.slice(pos, m.index)); pos = re.lastIndex;
+    const n = m[1].toLowerCase(), fam = n.split(/[-_:.]/)[0]; let h = 0; for (const c of fam) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+    const e = document.createElement("span"); e.style.color = BALISE_FIXE[n] || BALISE_FIXE[fam] || BALISES[h % BALISES.length]; if (fam === "jalon") e.style.fontWeight = "bold"; e.textContent = m[0]; frag.append(e);
+  }
+  if (pos < t.length) frag.append(t.slice(pos));
+}
+function couleurs(cible, texte) {   // the terminal colours a program wrote (SGR), drawn as they are
+  const frag = document.createDocumentFragment(), re = /\x1b\[([0-9;]*)m/g; let st = {}, pos = 0, m;
+  const poser = t => { if (!t) return; if (!st.c && !st.g && !st.f) return balises(frag, t); const e = document.createElement("span"); if (st.c) e.style.color = st.c; if (st.g) e.style.fontWeight = "bold"; if (st.f) e.style.opacity = ".6"; e.textContent = t; frag.append(e); };
+  while ((m = re.exec(texte))) {
+    poser(texte.slice(pos, m.index)); pos = re.lastIndex;
+    const c = m[1].split(";").map(x => +x || 0);
+    for (let i = 0; i < c.length; i++) { const n = c[i];
+      if (n === 0) st = {}; else if (n === 1) st.g = 1; else if (n === 2) st.f = 1; else if (n === 22) st.g = st.f = 0; else if (n === 39) st.c = "";
+      else if (n >= 30 && n <= 37) st.c = ANSI[n - 30]; else if (n >= 90 && n <= 97) st.c = ANSI_VIF[n - 90];
+      else if (n === 38 && c[i + 1] === 5) { const k = c[i + 2]; st.c = k < 8 ? ANSI[k] : k < 16 ? ANSI_VIF[k - 8] : k > 231 ? "hsl(0,0%," + (8 + (k - 232) * 4) + "%)" : "rgb(" + [Math.floor((k - 16) / 36), Math.floor((k - 16) / 6) % 6, (k - 16) % 6].map(v => v ? 55 + v * 40 : 0).join(",") + ")"; i += 2; }
+      else if (n === 38 && c[i + 1] === 2) { st.c = "rgb(" + c.slice(i + 2, i + 5).join(",") + ")"; i += 4; } }
+  }
+  poser(texte.slice(pos)); cible.replaceChildren(frag); return cible;
+}
 const el = (nom, classe, t) => { const e = document.createElement(nom); if (classe) e.className = classe; if (t !== undefined) e.textContent = t; return e; };
 let page = "etat";
 
@@ -167,7 +215,7 @@ function etat() {
     $("e-etapes").replaceChildren(...d.etapes.map(e => carte(e.pid, e.nom, e.pid ? "pid " + e.pid : "arretee")));
     $("e-coeur").replaceChildren(...d.coeur.map(c => carte(c.vivant, c.nom, c.proc + (c.vty ? "  ·  VTY " + c.vty : ""))));
     const s = $("e-sortie"), bas = s.scrollTop + s.clientHeight >= s.scrollHeight - 4;
-    txt(s, d.banc.sortie); if (bas) s.scrollTop = s.scrollHeight;
+    couleurs(s, d.banc.sortie); if (bas) s.scrollTop = s.scrollHeight;
     $("e-go").disabled = $("e-stop").disabled = d.banc.en_cours || !d.root || d.lecture;
     if (d.lecture) txt($("e-note"), "lecture seule : le banc se demarre et s arrete depuis sa machine");
   }).catch(() => txt($("e-note"), "osmo-web ne repond plus"));
@@ -178,12 +226,12 @@ setInterval(() => { if (page === "etat") etat(); }, 2000);
 etat();
 
 // ── Machine, Journaux ────────────────────────────────────────────────────────
-function machine() { txt($("m-texte"), "..."); api("api/infos").then(d => txt($("m-texte"), d.texte || d.erreur)); }
+function machine() { txt($("m-texte"), "..."); api("api/infos").then(d => couleurs($("m-texte"), d.texte || d.erreur || "")); }
 $("m-lire").onclick = machine;
 let journauxLus = false;
 function journal() {
   const lire = () => { const i = $("j-choix").value; if (i === "") return;
-    api("api/journal?i=" + i).then(d => { const p = $("j-texte"); txt(p, d.texte || d.erreur || ""); txt($("j-source"), d.source || "");
+    api("api/journal?i=" + i).then(d => { const p = $("j-texte"); couleurs(p, d.texte || d.erreur || ""); txt($("j-source"), d.source || "");
                                            if ($("j-suivre").checked) p.scrollTop = p.scrollHeight; }); };
   if (journauxLus) return lire();
   api("api/journaux").then(l => {
@@ -284,6 +332,7 @@ function recu(m) {
   }
 }
 function captureEtat(on) { capture = on; txt($("t-cap"), on ? "Arreter la capture" : "Capturer"); $("t-cap").classList.toggle("on", on); }
+for (const k in FAMILLES) { const x = el("span", "", FAMILLES[k][1]); x.style.color = FAMILLES[k][0]; $("t-legende").append(x); }
 $("t-cap").onclick = () => { $("t-etat").className = "pousse"; txt($("t-etat"), ""); cmd({type: capture ? "tshark_stop" : "tshark_start"}); captureEtat(!capture); };
 $("t-suivre").onclick = () => { suivre = !suivre; $("t-suivre").classList.toggle("on", suivre); };
 $("t-vider").onclick = () => { attente.length = 0; $("t-lignes").replaceChildren(); choisie = null; txt($("t-arbre"), ""); txt($("t-hex"), ""); };
@@ -300,7 +349,8 @@ setInterval(() => {
     const ts = new Date(p.ts * 1000), heure = ts.toTimeString().slice(0, 8) + "." + String(ts.getMilliseconds()).padStart(3, "0");
     const noms = [p.l2, p.rr, p.cc].filter(x => x && !x.includes(" 0x")), info = noms.concat([p.info || ""]).join("  ");
     const tr = el("tr", "ligne"), cases = [p.frameNum, heure, p.direction || "", p.protocol || "", p.channel || p.sctpPorts || "", p.arfcn || "", p.timeslot || "", p.fn || p.sfn || "", info];
-    cases.forEach((v, i) => tr.append(el("td", i === 2 ? v : "", String(v))));
+    tr.style.color = FAMILLES[famille(p.protocol, info)][0];
+    cases.forEach((v, i) => { const td = el("td", "", String(v)); if (i === 2 && SENS[v]) { td.style.color = SENS[v]; td.style.fontWeight = "bold"; } tr.append(td); });
     tr.dataset.n = p.frameNum; tr.dataset.sens = p.direction || ""; tr.dataset.texte = cases.slice(3).join(" ").toLowerCase();
     filtrer(tr); frag.append(tr);
   }
@@ -334,7 +384,7 @@ function cellules(ops) {
     t.push("  " + (op.mobiles || []).length + " abonne(s) vu(s) par le MSC");
     for (const m of op.mobiles || []) t.push("    " + (m.raw || m.imsi));
   }
-  $("t-cellules").style.whiteSpace = "pre-wrap"; txt($("t-cellules"), t.join("\n") || "aucun operateur en ligne");
+  $("t-cellules").style.whiteSpace = "pre"; $("t-cellules").style.overflowX = "auto"; txt($("t-cellules"), t.join("\n") || "aucun operateur en ligne");
 }
 function a5(a) {
   if (!a) return;

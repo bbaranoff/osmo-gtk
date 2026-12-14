@@ -3,7 +3,7 @@ Description=osmo-web, read-only instance served at https://NOM/web/ (through osm
 After=network.target
 
 [Service]
-ExecStart=/usr/local/bin/osmo-web --port 8089 --bind 127.0.0.1 --hote NOM --lecture
+ExecStart=/usr/local/bin/osmo-web --port 8089 --bind 127.0.0.1 --hote NOM
 Restart=on-failure
 RestartSec=3
 
