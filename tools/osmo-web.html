@@ -65,13 +65,13 @@ pre { background:var(--creux); border:1px solid var(--trait); border-radius:5px;
 .mg-saisie { display:flex; gap:8px; padding:0 8px 8px; } .mg-saisie textarea { flex:1; height:58px; resize:none; } .mg-saisie button { width:86px; font-weight:bold; }
 @keyframes mg-wizz { 0%,100% { transform:translate(0,0); } 10% { transform:translate(-9px,5px); } 25% { transform:translate(8px,-6px); } 40% { transform:translate(-7px,-5px); } 55% { transform:translate(9px,6px); } 70% { transform:translate(-6px,4px); } 85% { transform:translate(5px,-4px); } }
 .mg-secoue { animation:mg-wizz .45s linear 2; }
-#t-corps { flex:1; min-height:0; display:flex; gap:10px; }
-#t-gauche { flex:1; min-width:0; display:flex; flex-direction:column; gap:8px; }
+#t-corps { flex:1; min-height:0; display:flex; flex-direction:column; gap:8px; }   /* the frames over the whole width; cells and recorder under them */
+#t-gauche { flex:1; min-height:0; min-width:0; display:flex; flex-direction:column; gap:8px; }
 #t-table { flex:64; min-height:0; overflow:auto; border:1px solid var(--trait); border-radius:5px; background:var(--creux); }
 #t-detail { flex:36; min-height:0; display:flex; gap:8px; }
 #t-detail > * { flex:1 1 0; min-width:0; overflow:auto; border:1px solid var(--trait); border-radius:5px; background:var(--creux); padding:6px; margin:0; }
 #t-hex { white-space:pre; }
-#t-cote { width:360px; flex:none; overflow:auto; display:flex; flex-direction:column; gap:8px; }
+#t-cote { flex:none; height:150px; display:flex; gap:8px; } #t-cote > .carte { flex:1 1 0; min-width:0; overflow:auto; }
 table { border-collapse:collapse; width:100%; }
 th { position:sticky; top:0; background:var(--panneau); text-align:left; padding:3px 6px; color:var(--douce); font-weight:normal; }
 td { padding:1px 6px; white-space:nowrap; }
