@@ -166,6 +166,100 @@ class ClientWs(threading.Thread):
                 time.sleep(3)
 
 
+class Locale:
+    """[2026-12-14] THE FRAMES WITHOUT THE CONSOLE (osmo-egprs-web is in no package: the page stayed
+    empty). The same messages as the WebSocket, served here by tshark: the capture (GSMTAP udp/4729
+    and SCTP on lo) into a file, one line per frame; the decoding and the bytes of a frame are read
+    back from that file on demand."""
+    CANAUX = {1: "BCCH", 2: "CCCH", 3: "RACH", 4: "AGCH", 5: "PCH", 6: "SDCCH", 7: "SDCCH/4", 8: "SDCCH/8",
+              9: "TCH/F", 10: "TCH/H", 11: "PACCH", 12: "CBCH", 13: "PDTCH", 14: "PTCCH"}
+    CHAMPS = ("frame.number", "frame.time_epoch", "gsmtap.uplink", "gsmtap.chan_type", "gsmtap.arfcn", "gsmtap.ts",
+              "gsmtap.frame_nr", "sctp.srcport", "sctp.dstport", "_ws.col.Protocol", "_ws.col.Info")
+
+    def __init__(self, recu, etat):
+        self.recu, self.etat = recu, etat
+        self.proc = None
+        self.fichier = "/var/tmp/osmo-gtk-trames-%d.pcapng" % os.getpid()
+
+    def start(self):
+        GLib.idle_add(self.etat, True, "absente : capture locale (tshark)")
+        GLib.idle_add(self.recu, {"type": "init", "data": {}})
+
+    def envoyer(self, d):
+        t = d.get("type")
+        if t == "tshark_start":
+            threading.Thread(target=self._capturer, daemon=True).start()
+        elif t == "tshark_stop":
+            self._arreter()
+            GLib.idle_add(self.recu, {"type": "tshark_stopped"})
+        elif t in ("packet_dissect_request", "packet_hex_request"):
+            threading.Thread(target=self._relire, args=(t, int(d.get("frameNum") or 0)), daemon=True).start()
+        return True
+
+    def _arreter(self):
+        p, self.proc = self.proc, None
+        if p and p.poll() is None:
+            p.terminate()
+
+    def fermer(self):
+        self._arreter()
+        try:
+            os.unlink(self.fichier)
+        except OSError:
+            pass
+
+    def _capturer(self):
+        self._arreter()
+        cmd = ["tshark", "-l", "-n", "-i", "lo", "-f", "udp port 4729 or sctp", "-w", self.fichier, "-P",
+               "-T", "fields", "-E", "separator=/t", "-E", "occurrence=f"]
+        for c in self.CHAMPS:
+            cmd += ["-e", c]
+        try:
+            p = self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
+        except OSError as e:
+            GLib.idle_add(self.recu, {"type": "tshark_error", "data": {"msg": "tshark : %s" % e.strerror}})
+            return
+        for l in p.stdout:
+            c = l.rstrip("\n").split("\t")
+            if len(c) < len(self.CHAMPS) or not c[0].isdigit():
+                continue
+            gsmtap = c[2] != ""
+            d = {"frameNum": int(c[0]), "ts": float(c[1] or 0), "protocol": c[9], "info": c[10]}
+            if gsmtap:
+                d.update(direction="UL" if c[2] in ("1", "True") else "DL", arfcn=c[4], timeslot=c[5], fn=c[6],
+                         channel=self.CANAUX.get(int(c[3]) & 0x7f if c[3].isdigit() else -1, c[3]))
+            else:
+                d["sctpPorts"] = "%s > %s" % (c[7], c[8]) if c[7] else ""
+            GLib.idle_add(self.recu, {"type": "packet", "data": d})
+        if self.proc is p:                              # it ended by itself: say why
+            err = (p.stderr.read() or "").strip().split("\n")
+            self.proc = None
+            GLib.idle_add(self.recu, {"type": "tshark_error", "data": {"msg": err[-1] if err and err[-1] else "tshark s est arrete"}})
+
+    def _relire(self, t, num):
+        base = ["tshark", "-n", "-r", self.fichier, "-Y", "frame.number==%d" % num]
+        try:
+            if t == "packet_hex_request":
+                out = subprocess.run(base + ["-x"], capture_output=True, text=True, errors="replace", timeout=30).stdout
+                GLib.idle_add(self.recu, {"type": "packet_hex", "data": {"frameNum": num, "hex": out.strip("\n")}})
+            else:
+                out = subprocess.run(base + ["-T", "json"], capture_output=True, text=True, errors="replace", timeout=30).stdout
+                j = json.loads(out or "[]")
+                couches = j[0]["_source"]["layers"] if j else None
+                GLib.idle_add(self.recu, {"type": "packet_dissect", "data": {"frameNum": num, "layers": couches}})
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+            GLib.idle_add(self.recu, {"type": "packet_dissect" if "dissect" in t else "packet_hex", "data": {"frameNum": num}})
+
+
+def console_la(url):
+    u = urllib.parse.urlparse(url)
+    try:
+        socket.create_connection((u.hostname or "127.0.0.1", u.port or 80), 0.4).close()
+        return True
+    except OSError:
+        return False
+
+
 class PageTrames(Gtk.Box):
     def __init__(self, url, lancer_service=None):
         """`url`: http://hote:port/ of the console. `lancer_service(apres)`: starts
@@ -392,7 +486,12 @@ class PageTrames(Gtk.Box):
     def connecter(self, *_):
         """Called at the first visit of the page (and after the service start)."""
         if self.ws is None:
-            self.ws = ClientWs(self.url, self._recu, self._etat)
+            import shutil
+            if not console_la(self.url) and shutil.which("tshark"):
+                self.ws = Locale(self._recu, self._etat)        # no console: the capture is made here
+                self.connect("destroy", lambda *_: self.ws.fermer())
+            else:
+                self.ws = ClientWs(self.url, self._recu, self._etat)
             self.ws.start()
         return False
 
@@ -408,7 +507,7 @@ class PageTrames(Gtk.Box):
                                  "Cette page lit ses trames." % (self.url, texte))
             self.info.show_all()
         self.b_cap.set_sensitive(ok)
-        self.b_rec.set_sensitive(ok)
+        self.b_rec.set_sensitive(ok and not isinstance(self.ws, Locale))      # the IQ recorder is the console's
         return False
 
     def _recu(self, m):

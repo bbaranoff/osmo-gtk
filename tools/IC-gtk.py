@@ -34,6 +34,7 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gtk  # noqa: E402
+from gi.repository import Gdk  # noqa: E402
 
 LARGEUR, HAUTEUR = 1900, 940
 POLLING = (0.78, 0.62, 1.0)   # colour of what comes from polling the registers (never a train)
@@ -114,7 +115,7 @@ CALYPSO = (580, 30, 1010, 760)      # the big chip around the inner blocks
 PLACES = {
     "ant": (20, 50, 150, 80), "asm": (20, 190, 150, 90), "pa": (20, 340, 150, 90), "vcxo": (20, 500, 150, 80),
     "trf": (230, 150, 290, 220), "iota": (230, 430, 290, 250), "audio": (230, 740, 290, 90),
-    "dsp": (600, 90, 300, 200), "tpu": (600, 330, 300, 130), "tsp": (600, 490, 300, 90), "sim": (600, 640, 300, 70),
+    "dsp": (600, 90, 300, 200), "tpu": (600, 330, 300, 130), "tsp": (600, 490, 300, 90), "sim": (600, 640, 300, 92),
     "api": (940, 70, 300, 460), "arm": (1280, 70, 290, 200), "inth": (1280, 300, 290, 90),
     "armio": (1280, 420, 290, 90), "uwire": (1280, 540, 290, 70), "uart": (1280, 640, 290, 70),
     "mem": (1650, 70, 230, 110), "clavier": (1650, 400, 230, 80), "lcd": (1650, 520, 230, 100),
@@ -148,7 +149,7 @@ FILS = {
     "uart_hote": ([(1570, 675), (1650, 675)], "TX / RX", (0.7, 0.6, 0.9)),
     "iota_audio": ([(330, 680), (330, 740)], "ecouteur", (0.6, 0.6, 0.9)),
     "audio_iota": ([(420, 740), (420, 680)], "micro", (0.6, 0.6, 0.9)),
-    "sim_carte": ([(750, 710), (750, 850)], "IO / CLK / RST", (0.6, 0.6, 0.4)),
+    "sim_carte": ([(750, 732), (750, 850)], "IO / CLK / RST", (0.6, 0.6, 0.4)),
     # the internal bus of the ARM towards each peripheral (strobes of the RHEA bridge)
     "arm_inth": ([(1570, 236), (1600, 236), (1600, 372), (1570, 372)], "", (0.6, 0.6, 0.7)),
     "arm_armio": ([(1570, 244), (1608, 244), (1608, 492), (1570, 492)], "", (0.6, 0.6, 0.7)),
@@ -196,6 +197,9 @@ REGISTRES = [
     ("api.r_angle", "api", "R ANGLE", 16, RX + [("dsp_api", 1)], "s", "FFD00064 · 0832"),
     ("api.r_snr", "api", "R SNR", 16, RX + [("dsp_api", 1)], "x", "FFD00066 · 0833"),
     ("api.r_sch", "api", "R a_sch[0]", 16, RX + [("dsp_api", 1)], "x", "FFD0006E · 0837"),
+    ("sim.conf1", "sim", "CONF1 (alim, horloge)", 16, [], "x", "FFFE0004"),
+    ("sim.tx", "sim", "octets -> carte", 24, [("sim_carte", 1)], "d", "FFFE000C"),
+    ("carte.rx", "carte", "octets <- carte", 24, [("sim_carte", -1)], "d", "FFFE000A"),
     ("arm.pc", "arm", "PC", 32, [("arm_mem", -1)], "x8", "R15"),
     ("arm.lr", "arm", "LR", 32, [], "x8", "R14"),
     ("arm.sp", "arm", "SP", 32, [], "x8", "R13"),
@@ -298,6 +302,10 @@ class Bus:
         self.asm, self.asm_pos = {}, 0              # pc -> [size, bytes, text]
         self.journal = collections.deque(maxlen=30000)
         self.frais = {}                             # path key -> newest message not yet shown
+        # [2026-12-14] PER CHIP: the journal holds a second of the bus (tens of thousands of accesses),
+        # a chip that speaks seldom (the SIM: at boot, at each authentication) was gone from it at once
+        self.par_puce = collections.defaultdict(lambda: collections.deque(maxlen=400))
+        self.sim = {}                               # sim.conf1 / sim.tx / carte.rx, from the real accesses
         self.debit, self.total, self.n = 0, 0, 0
         self._c0, self._t0 = 0, 0.0
         self.tsp = {"tx": [0, 0, 0, 0], "ctrl1": 0}
@@ -315,9 +323,43 @@ class Bus:
             self.lu = max(0, compte - 2000)
             self.ino = os.stat(self.chemin).st_ino
             self.asm, self.asm_pos = {}, 0
+            self.par_puce.clear()
+            self.sim = {}
+            self._rares(max(0, compte - self.entrees), self.lu)     # what the SIM did before: still in the ring
             return True
         except (OSError, ValueError, struct.error):
             return False
+
+    def _rares(self, de, a):
+        """The accesses to the SIM between two counts of the ring, the rest skipped."""
+        m, n = self.m, self.entrees
+        for i in range(de, a):
+            addr = struct.unpack_from("<I", m, 64 + 32 * (i % n) + 12)[0]
+            if 0xFFFE0000 <= addr <= 0xFFFE07FF:
+                t, pc, addr, val, taille, ecrit, _r, repete = struct.unpack_from("<QIIQBBHI", m, 64 + 32 * (i % n))
+                if 1 <= taille <= 8:
+                    self._ranger(self._message(t, pc, addr, val & ((1 << (8 * taille)) - 1), taille, ecrit, repete), False)
+
+    def _ranger(self, m, montrer=True):
+        for x in [m] + self._suites(m):
+            if montrer:
+                self.journal.append(x)
+                if x.chemin:
+                    self.frais[tuple(x.chemin)] = x
+            self.par_puce[x.puce].append(x)
+            if x.derive:
+                for f, _s in x.chemin:
+                    for q in f.split("_"):
+                        if q != x.puce:
+                            self.par_puce[q].append(x)
+        if m.puce == "sim":
+            r, k = m.addr & 0xFF, 1 + m.repete
+            if r == 4 and m.ecrit:
+                self.sim["sim.conf1"] = m.val & 0xFFFF
+            elif r == 0xC and m.ecrit:
+                self.sim["sim.tx"] = (self.sim.get("sim.tx", 0) + k) & 0xFFFFFF
+            elif r == 0xA and not m.ecrit:
+                self.sim["carte.rx"] = (self.sim.get("carte.rx", 0) + k) & 0xFFFFFF
 
     def _table_asm(self):
         try:
@@ -473,7 +515,9 @@ class Bus:
                 self.lu = 0
             if compte == self.lu:
                 continue
-            if compte - self.lu > 4000:                     # behind: keep the newest
+            if compte - self.lu > 4000:                     # behind: keep the newest (and all of the SIM)
+                self._table_asm()
+                self._rares(max(self.lu, compte - self.entrees), compte - 4000)
                 self.lu = compte - 4000
             self._table_asm()
             self.total += compte - self.lu
@@ -483,11 +527,7 @@ class Bus:
                 self.lu += 1
                 if not 1 <= taille <= 8:
                     continue
-                m = self._message(t, pc, addr, val & ((1 << (8 * taille)) - 1), taille, ecrit, repete)
-                for x in [m] + self._suites(m):
-                    self.journal.append(x)
-                    if x.chemin:
-                        self.frais[tuple(x.chemin)] = x
+                self._ranger(self._message(t, pc, addr, val & ((1 << (8 * taille)) - 1), taille, ecrit, repete))
 
 
 class Sources:
@@ -644,6 +684,7 @@ class Sources:
                 d = self._lire("calypso_pcm_ul", 4)
                 if len(d) == 4:
                     v["iota.vul"] = (struct.unpack("<I", d)[0] // 160) & 0xffff
+            v.update(self.bus.sim)
             d = self._lire("calypso_lcd", 20)
             if len(d) >= 20:
                 v["lcd.seq"] = v["uwire.n"] = struct.unpack_from("<I", d, 16)[0] & 0xffff
@@ -778,6 +819,7 @@ class Schema(Gtk.DrawingArea):
         self.activite = {}                                      # wire -> glow
         self.pos = {}                                           # key -> (x, y, w) of its row
         self.selection = None
+        self.zoom, self.zoome = None, None      # the chip shown in close-up, and who to tell
         self.bus = sources.bus
         self.eclat_puce, self.gel = {}, False
         self.vols = []                          # real messages in flight: [message, head distance, total, points, colour]
@@ -829,6 +871,8 @@ class Schema(Gtk.DrawingArea):
                 suite.append(e)
             else:
                 self.eclat_puce[e[0].puce] = 1.0
+                if e[0].chemin and e[0].chemin[-1][0] == "sim_carte":
+                    self.eclat_puce["carte"] = 1.0
         self.vols = suite
         for k in list(self.eclat_puce):
             self.eclat_puce[k] = max(0.0, self.eclat_puce[k] - dt * 2.5)
@@ -871,6 +915,11 @@ class Schema(Gtk.DrawingArea):
 
     def _echelle(self):
         w, h = self.get_allocated_width(), self.get_allocated_height()
+        z = PUCES.get(getattr(self, "zoom", None))
+        if z:                                   # [2026-12-14] close-up: the chip fills the sheet (double click)
+            zx, zy, zw, zh = z[2] - 30, z[3] - 30, z[4] + 60, z[5] + 60
+            k = min(w / zw, h / zh)
+            return k, (w - zw * k) / 2 - zx * k, (h - zh * k) / 2 - zy * k
         k = min(w / LARGEUR, h / HAUTEUR)
         return k, (w - LARGEUR * k) / 2, (h - HAUTEUR * k) / 2
 
@@ -889,10 +938,21 @@ class Schema(Gtk.DrawingArea):
             if self.choisi_msg:
                 self.choisi_msg(mieux[1], True)
             return True
+        if self.zoom and ev.type == Gdk.EventType.DOUBLE_BUTTON_PRESS:     # a double click in the close-up: back
+            self.zoom = None
+            if self.zoome:
+                self.zoome(None)
+            self.queue_draw()
+            return True
         for n, (_t, _s, px, py, pw, ph, _c, _d) in PUCES.items():
             if px <= x <= px + pw and py <= y <= py + ph:
                 self.selection = n
                 self.choisi(n)
+                if ev.type == Gdk.EventType.DOUBLE_BUTTON_PRESS:    # close-up; a single click only highlights
+                    self.zoom = n
+                    if self.zoome:
+                        self.zoome(n)
+                    self.queue_draw()
                 return True
         return False
 
@@ -1162,7 +1222,30 @@ class Page(Gtk.Box):
         barre.pack_start(p, False, False, 0)
         self.b_pause = p
         self.schema.choisi_msg = self._choisi_msg
-        self.c_filtre = Gtk.CheckButton(label="messages de la puce choisie seulement")
+        self.b_retour = Gtk.Button(label="← Retour au telephone")
+        self.b_retour.set_no_show_all(True)
+        self.b_retour.connect("clicked", self._retour)
+        barre.pack_start(self.b_retour, False, False, 0)
+        self.schema.zoome = lambda n: self.b_retour.show() if n else self.b_retour.hide()
+        # [2026-12-14] THE INSTANCE, a drop-down: every phone of the bench has its own API RAM and
+        # bus ring (/dev/shm, /dev/shm/calypsoN). With osmo-all, 1 is the osmocom firmware and 2 is
+        # Magnetite - the only one that talks to its SIM.
+        barre.pack_start(Gtk.Label(label="Telephone"), False, False, 0)
+        self.c_inst = Gtk.ComboBoxText()
+        self._inst_vues = None
+        self._instances(instance)
+        self.c_inst.connect("changed", self._instance_choisie)
+        self.c_inst.connect("notify::popup-shown", lambda *_: self.c_inst.get_property("popup-shown") or self._instances())
+        barre.pack_start(self.c_inst, False, False, 0)
+        GLib.timeout_add(3000, lambda: self._instances() or True)
+        # [2026-12-14] THE LIST SHOWS THE CHIP IN HIGHLIGHT (the one clicked), or all of them
+        barre.pack_start(Gtk.Label(label="Instructions de"), False, False, 0)
+        self.c_filtre = Gtk.ComboBoxText()
+        self.c_filtre.append("all", "all - toutes les puces")
+        for cle, d in PUCES.items():
+            self.c_filtre.append(cle, d[0])
+        self.c_filtre.set_active_id("api")
+        self.c_filtre.connect("changed", self._filtre_choisi)
         barre.pack_start(self.c_filtre, False, False, 0)
         barre.pack_start(Gtk.Label(label="Vitesse"), False, False, 0)
         s = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.1, 4.0, 0.1)
@@ -1238,6 +1321,56 @@ class Page(Gtk.Box):
             self.schema.gel = False             # live again
             self.schema.msg_choisi = None
 
+    def _instances(self, choisir=None):
+        """The phones that exist now: 1, and every /dev/shm/calypsoN."""
+        ns = [1]
+        try:
+            ns += sorted(int(x[7:]) for x in os.listdir("/dev/shm") if x.startswith("calypso") and x[7:].isdigit()
+                         and os.path.isdir("/dev/shm/" + x))
+        except OSError:
+            pass
+        cour = choisir or int(self.c_inst.get_active_id() or 1)
+        if cour not in ns:
+            ns.append(cour)
+        if ns == self._inst_vues or self.c_inst.get_property("popup-shown"):
+            return
+        self._inst_vues = ns
+        self._inst_gel = True
+        self.c_inst.remove_all()
+        for n in ns:
+            tac = " (Magnetite)" if os.path.exists("/tmp/calypso_keys%d.sock" % n) and n > 1 and self._magnetite(n) else ""
+            self.c_inst.append(str(n), "%d - %s" % (n, "le banc" if n == 1 else "instance %d%s" % (n, tac)))
+        self.c_inst.set_active_id(str(cour))
+        self._inst_gel = False
+
+    @staticmethod
+    def _magnetite(n):
+        try:
+            for x in os.listdir("/proc"):
+                if x.isdigit():
+                    with open("/proc/%s/cmdline" % x, "rb") as f:
+                        c = f.read()
+                    if b"qemu-system-arm" in c and b"ti925t" in c:
+                        return True
+        except OSError:
+            pass
+        return False
+
+    def _instance_choisie(self, c):
+        if getattr(self, "_inst_gel", False) or not c.get_active_id():
+            return
+        anc = self.sources
+        anc.fin = anc.bus.fin = True
+        self.sources = Sources(int(c.get_active_id()))
+        self.sources.actif = self.sources.bus.actif = self.get_mapped()
+        sc = self.schema
+        sc.sources, sc.bus = self.sources, self.sources.bus
+        sc.montre, sc.eclat, sc.attendu, sc.activite, sc.eclat_puce = {}, {}, {}, {}, {}
+        sc.vols, sc.msg_choisi = [], None
+        self.msgs, self.bloc = [], []
+        self.l_msgs.clear()
+        sc.queue_draw()
+
     def _actif(self, oui):
         self.sources.actif = self.sources.bus.actif = oui
 
@@ -1253,10 +1386,8 @@ class Page(Gtk.Box):
                 self.l_msgs.append(["", "", "pas de journal du bus", "relancer la chaine (« Arreter la chaine seule » puis "
                                     "« Demarrer la chaine seule », ou « Demarrer le banc ») : QEMU charge alors busring"])
             return True
-        j = list(bus.journal)
-        if self.c_filtre.get_active():
-            j = [m for m in j if m.puce == self.puce or (m.derive and any(f.endswith(self.puce) or f.startswith(self.puce) for f, _s in m.chemin))]
-        j = j[-250:]
+        f = self.c_filtre.get_active_id() or "all"
+        j = (list(bus.journal) if f == "all" else list(bus.par_puce.get(f, ())))[-250:]
         if j and self.msgs and j[-1] is self.msgs[-1] and len(j) == len(self.msgs):
             return True
         self.msgs = j
@@ -1353,8 +1484,25 @@ class Page(Gtk.Box):
                     it[0], it[1], it[2] = l
         return True
 
+    def _retour(self, *_):
+        self.schema.zoom = None
+        self.b_retour.hide()
+        self.schema.queue_draw()
+
+    def _filtre_choisi(self, c):
+        n = c.get_active_id()
+        if n and n != "all" and n != self.puce:         # the selector moves the highlight too
+            self.schema.selection = n
+            self._choisi(n)
+            self.schema.queue_draw()
+        self.msgs = []
+        self.b_pause.set_active(False)
+        self._messages()
+
     def _choisi(self, n):
         self.puce = n
+        if self.c_filtre.get_active_id() not in ("all", n):
+            self.c_filtre.set_active_id(n)
         titre, sous, *_reste, aide = PUCES[n]
         self.l_aide.set_markup("<b>%s</b>%s\n%s" % (GLib.markup_escape_text(titre),
                                                    GLib.markup_escape_text(" - " + sous if sous else ""),
