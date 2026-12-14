@@ -222,6 +222,7 @@ ADRESSES = [
     (0xFFFE2800, 0xFFFE2FFF, "uwire", "I2C", [("arm_uwire", 1)]),
     (0xFFFE3000, 0xFFFE37FF, "iota", "SPI", [("arm_iota", 1)]),
     (0xFFFE3800, 0xFFFE3FFF, "arm", "TIMER", []),
+    (0xFFFE6800, 0xFFFE6FFF, "arm", "TIMER2", []),
     (0xFFFE4000, 0xFFFE47FF, "uwire", "UWIRE", [("arm_uwire", 1)]),
     (0xFFFE4800, 0xFFFE4FFF, "armio", "ARMIO", [("arm_armio", 1)]),
     (0xFFFEF000, 0xFFFEF0FF, "arm", "CONF", []),
@@ -504,6 +505,7 @@ class Sources:
         self.sonde_t = 0.0                    # last answer of the monitor
         self.api = None
         self.loquet = {}                      # key -> (value, time)
+        self.tch_t = 0.0                      # last time a TCH task was seen in the API RAM
         self.fin = False
         self.actif = False                    # set by the page while it is shown
         self.bus = Bus(self.shm)
@@ -534,6 +536,10 @@ class Sources:
                     continue
             try:
                 t = time.time()
+                # ON A TRAFFIC CHANNEL: a TCH task (TCHT 13, TCHA 14, TCHD 28) in d_task_d of one of
+                # the two W pages. The voice is shown flowing only then (see _fil_lent).
+                if (self._mot(0) & 0x7fff) in (13, 14, 28) or (self._mot(20) & 0x7fff) in (13, 14, 28):
+                    self.tch_t = t
                 for cle, i in w:
                     x = self._mot(i) or self._mot(20 + i)
                     if x or t - self.loquet.get(cle, (0, 0))[1] > 0.6:
@@ -626,19 +632,18 @@ class Sources:
             d = self._lire("calypso_tx_rom", 4)
             if len(d) == 4:
                 v["iota.bul"] = v["pa.tx"] = v["ant.tx"] = struct.unpack("<I", d)[0] & 0xffff
-            # THE VOICE. The audio bridge of the bench (run.sh step 5b) fills calypso_pcm_ul from
-            # the microphone ALL THE TIME, call or not; the DSP only takes these samples on a
-            # traffic channel, and only then writes calypso_pcm_dl. The microphone is therefore
-            # shown flowing only while the downlink voice advances: during a call.
-            d = self._lire("calypso_pcm_dl", 4)
-            if len(d) == 4:
-                dl = struct.unpack("<I", d)[0]
-                if dl != getattr(self, "_dl", None):
-                    self._dl, self._dl_t = dl, time.time()
-                v["iota.vdl"] = v["audio.dl"] = (dl // 160) & 0xffff
-            d = self._lire("calypso_pcm_ul", 4)
-            if len(d) == 4 and time.time() - getattr(self, "_dl_t", 0) < 1.0:
-                v["iota.vul"] = (struct.unpack("<I", d)[0] // 160) & 0xffff
+            # THE VOICE. Both rings advance ALL THE TIME, call or not: the audio bridge fills
+            # calypso_pcm_ul from the microphone, and calypso_pcm_dl gets 8000 samples a second
+            # of silence outside a call (seen 2026-12-14: the earpiece never stopped). The voice is
+            # therefore shown flowing only on a traffic channel (tch_t, the TCH task in the API
+            # RAM), earpiece and microphone alike.
+            if time.time() - self.tch_t < 1.0:
+                d = self._lire("calypso_pcm_dl", 4)
+                if len(d) == 4:
+                    v["iota.vdl"] = v["audio.dl"] = (struct.unpack("<I", d)[0] // 160) & 0xffff
+                d = self._lire("calypso_pcm_ul", 4)
+                if len(d) == 4:
+                    v["iota.vul"] = (struct.unpack("<I", d)[0] // 160) & 0xffff
             d = self._lire("calypso_lcd", 20)
             if len(d) >= 20:
                 v["lcd.seq"] = v["uwire.n"] = struct.unpack_from("<I", d, 16)[0] & 0xffff
@@ -1208,10 +1213,17 @@ class Page(Gtk.Box):
         self.l_aide.set_markup(
             "<b>Legende</b> - <span foreground='#FFF7BF'>━ train jaune</span> : ecriture reelle du firmware vers une puce, "
             "ou ce qu elle met sur une ligne serie (TSP, UART, SIM, I2C) ; <span foreground='#99F2FF'>━ train bleu</span> : "
-            "lecture reelle. Les trains viennent du journal du bus de QEMU et de lui seul : sans journal, aucun train "
-            "(ni repli, ni simulation). <span foreground='#C79EFF'>■ violet</span> : valeur des registres, derivee du "
+            "lecture reelle. <span foreground='#C79EFF'>■ violet</span> : valeur des registres, derivee du "
             "polling (API RAM, /dev/shm, moniteur QEMU) - un etat relu, pas un acces vu sur le bus. "
-            "Cliquer un train ou une ligne de la liste : l instruction ARM et ses signaux. Cliquer une puce : ses adresses.")
+            "Cliquer un train ou une ligne de la liste : l instruction ARM et ses signaux. Cliquer une puce : ses adresses.\n"
+            "<b>Les creneaux</b> - <b>reels</b> : chaque train est UN acces que le firmware a fait a une puce, releve dans QEMU "
+            "avec son instruction, et ses bits sont ceux de la valeur lue ou ecrite, ranges comme sur le fil pour les lignes "
+            "serie (SIM : caractere ISO 7816, start, 8 bits, parite, garde ; UART : start, 8 bits, stop ; mot TSP ; octet I2C "
+            "et son ACK). <b>Pas reels</b> : la vitesse, les tensions et les fronts - QEMU emule les registres, pas les signaux "
+            "electriques ; le trajet est ralenti pour l oeil et seuls quelques acces sont montres sur les dizaines de milliers "
+            "par seconde. <b>Sans le journal du bus</b> (banc lance sans <tt>osmo-all ... asm-logs</tt>) rien ne circule : "
+            "les registres clignotent seulement, et la SIM, qui n a que ce journal, ne s allume pas. La voix (ecouteur, micro) "
+            "n avance que sur un canal de parole.")
         b.pack_start(self.l_aide, False, False, 0)
         b.pack_start(self.chrono, False, False, 0)
         self.chrono.set_no_show_all(True)
@@ -1324,7 +1336,7 @@ class Page(Gtk.Box):
         if self.get_mapped():
             bus = self.sources.bus
             self.l_etat.set_text("%s  ·  %s" % (self.sources.etat, "bus : %d acces/s du firmware aux puces" % bus.debit
-                                 if bus.present else "pas de journal du bus : lancer avec les logs asm (ASSEMBLY_LOGS=1 ou BUS_RING=1)"))
+                                 if bus.present else "pas de journal du bus (la SIM, les creneaux sur les fils) : lancer le banc avec osmo-all ... asm-logs"))
         return True
 
     def _table(self):

@@ -5,9 +5,15 @@ The spectra are computed by the console of the bench (osmo-egprs-web, Welch PSD 
 streams: GET /psd?src=<id>, the sources listed by GET /api/fft/sources); this page asks for
 them while it is shown and draws, for each source ticked, the curve and its waterfall, plus
 the difference BTS - MS. Nothing is polled when the page is hidden.
+
+[2026-12-14] WITHOUT THE CONSOLE (it is in no package of the PPA: the page only said « la console
+ne repond pas »), the page computes the spectra itself (Locales): the same Welch PSD, on the same
+IQ FIFOs of the bench the console read.
 """
 import json
+import os
 import threading
+import time
 import urllib.request
 
 import cairo
@@ -124,6 +130,82 @@ class Spectre(Gtk.DrawingArea):
         cr.show_text("  ·  ".join(bas))
 
 
+class Locales:
+    """The spectra without the console: the IQ FIFOs of the bench (complex float32), read here.
+    A FIFO is opened O_RDWR|O_NONBLOCK: no end of file, and its writer (non-blocking too) is never
+    held back. Closed when the page is hidden: nothing is read behind the user's back."""
+    NFFT, SEGMENTS = 1024, 16
+    SOURCES = (
+        ("ms", "MS - montant (air reconstruit)", "/tmp/iq_fft_ms.fifo", 1083333.0, "le pont (interface), 4 echantillons par symbole",
+         "ce que les telephones emettent, tel que le pont le remet sur l air"),
+        ("bts", "BTS - descendant (air reconstruit)", "/tmp/iq_fft.fifo", 1083333.0, "le pont (interface), 4 echantillons par symbole",
+         "ce que la BTS emet, tel que le pont le remet sur l air"),
+        ("dsp", "Entree du DSP (telephone du banc)", "/dev/shm/dsp_iq.fifo", 270833.0, "c54x_exe (BSP), 1 echantillon par symbole",
+         "les echantillons que le DSP du telephone recoit dans sa fenetre de reception"),
+        ("dsp2", "Entree du DSP (instance 2, Magnetite)", "/dev/shm/calypso2/dsp_iq.fifo", 270833.0, "c54x_exe (BSP), 1 echantillon par symbole",
+         "les echantillons que le DSP de l instance 2 recoit dans sa fenetre de reception"),
+    )
+
+    def __init__(self):
+        import numpy
+        self.np = numpy
+        self.etat = {}                      # id -> [fd, bytearray, time of the last bytes]
+        self.fenetre = numpy.hanning(self.NFFT).astype(numpy.float32)
+
+    @classmethod
+    def presentes(cls):
+        return [x for x in cls.SOURCES if os.path.exists(x[2])]
+
+    def liste(self):
+        return {"sources": [{"id": i, "label": l, "chemin": c, "producteur": p, "aide": a} for i, l, c, _r, p, a in self.presentes()]}
+
+    def fermer(self):
+        for fd, _b, _t in self.etat.values():
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        self.etat = {}
+
+    def psd(self, ident):
+        np = self.np
+        src = next((x for x in self.SOURCES if x[0] == ident), None)
+        if src is None:
+            return {"error": "source inconnue"}
+        e = self.etat.get(ident)
+        if e is None:
+            try:
+                e = self.etat[ident] = [os.open(src[2], os.O_RDWR | os.O_NONBLOCK), bytearray(), time.time()]
+            except OSError as x:
+                return {"error": "%s : %s" % (src[2], x.strerror)}
+        garde = self.NFFT * self.SEGMENTS * 8
+        while True:
+            try:
+                c = os.read(e[0], 1 << 16)
+            except (BlockingIOError, InterruptedError):
+                break
+            except OSError as x:
+                return {"error": "%s : %s" % (src[2], x.strerror)}
+            if not c:
+                break
+            e[1] += c
+            e[2] = time.time()
+            if len(e[1]) > 4 * garde:
+                del e[1][:-garde]
+        if len(e[1]) > garde:
+            del e[1][:-garde]
+        if time.time() - e[2] > 2.0:
+            return {"error": "pas de signal (rien dans %s depuis 2 s)" % src[2]}
+        n = len(e[1]) // (8 * self.NFFT)
+        if not n:
+            return {"error": "flux pas encore pret"}
+        iq = np.frombuffer(bytes(e[1][-n * self.NFFT * 8:]), dtype=np.complex64).reshape(n, self.NFFT)
+        if not iq.any():
+            return {"error": "silence : le flux arrive, mais rien n est emis en ce moment"}
+        p = (np.abs(np.fft.fftshift(np.fft.fft(iq * self.fenetre, axis=1), axes=1)) ** 2).mean(axis=0)
+        return {"psd": [round(float(x), 2) for x in 10.0 * np.log10(p + 1e-12)], "rate": src[3]}
+
+
 class PageFft(Gtk.Box):
     def __init__(self, url, lancer_service=None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -132,6 +214,7 @@ class PageFft(Gtk.Box):
         self.lancer_service = lancer_service
         self.actif, self.occupe, self.minuterie = False, False, None
         self.sources, self.vues, self.coches = [], {}, {}
+        self.local = None                   # Locales: the spectra computed here, the console being absent
         self.dernier = {}
 
         barre = Gtk.Box(spacing=8)
@@ -191,6 +274,8 @@ class PageFft(Gtk.Box):
 
     def deconnecter(self):
         self.actif = False
+        if self.local:
+            self.local.fermer()
         if self.minuterie is not None:
             GLib.source_remove(self.minuterie)
             self.minuterie = None
@@ -209,6 +294,13 @@ class PageFft(Gtk.Box):
         threading.Thread(target=fil, daemon=True).start()
 
     def _sources_recues(self, d):
+        if "_panne" in d and Locales.presentes():
+            # no console: the spectra are computed here, from the FIFOs of the bench
+            try:
+                self.local = Locales()
+                d = self.local.liste()
+            except ImportError:
+                d = {"_panne": "ni console ni numpy (apt install python3-numpy)"}
         if "_panne" in d:
             self.l_info.set_text("La console du banc ne repond pas (%s) : c est elle qui calcule les spectres." % d["_panne"])
             self.info.show_all()
@@ -263,6 +355,9 @@ class PageFft(Gtk.Box):
         def fil():
             res = {}
             for k in ids:
+                if self.local:
+                    res[k] = self.local.psd(k)
+                    continue
                 try:
                     with urllib.request.urlopen("%s/psd?src=%s" % (self.url, k), timeout=4) as r:
                         res[k] = json.loads(r.read().decode("utf-8", "replace"))
@@ -298,5 +393,6 @@ class PageFft(Gtk.Box):
             else:
                 v.note = "il faut les deux sens (MS et BTS) vivants"
                 v.queue_draw()
-        self.l_etat.set_text("%d source(s) vivante(s) sur %d" % (vivants, len(res)) if res else "")
+        self.l_etat.set_text(("%d source(s) vivante(s) sur %d" % (vivants, len(res)) if res else "")
+                             + ("  ·  calcule ici, sans la console" if self.local else ""))
         return False
