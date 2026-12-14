@@ -137,7 +137,7 @@ details.couche > summary { font-weight:bold; color:var(--accent); }
 <section id="p-coeur">
   <header><h2>Coeur de reseau</h2><p>la console VTY d un demon du coeur, ou du mobile</p></header>
   <div class="barre"><select id="c-demon"></select>
-    <input id="c-cmd" placeholder="show ..." size="50"><button class="b" id="c-go">Envoyer</button>
+    <input id="c-cmd" placeholder="show ..." size="50"><button class="b" id="c-go">Envoyer</button><button class="b on" id="c-suivre" title="une commande « show » est renvoyee toutes les 2 secondes">Actualiser</button><span id="c-heure" class="pousse"></span>
     <span id="c-raccourcis" class="barre"></span></div>
   <pre id="c-sortie"></pre>
 </section>
@@ -255,8 +255,23 @@ function coeurInit() {
 }
 function vty() {
   const cmd = $("c-cmd").value.trim(); if (!cmd) return;
-  api("api/vty", {port:+$("c-demon").value, cmd:cmd}).then(d => { const p = $("c-sortie"); p.textContent += "> " + cmd + "\n" + (d.texte || d.erreur || "") + "\n"; p.scrollTop = p.scrollHeight; });
+  const port = +$("c-demon").value, montre = /^(show|sh)\b/i.test(cmd);
+  vtySuivi = montre ? {port, cmd} : null;      // only a « show » is sent again: anything else acts once
+  api("api/vty", {port, cmd}).then(d => vtyRecu(cmd, d, montre));
 }
+let vtySuivi = null, vtyActualise = true, vtyOccupe = false;
+function vtyRecu(cmd, d, remplace) {
+  const p = $("c-sortie"), t = "> " + cmd + "\n" + (d.texte || d.erreur || "") + "\n";
+  if (remplace) { const haut = p.scrollTop; couleurs(p, t); p.scrollTop = haut; txt($("c-heure"), new Date().toTimeString().slice(0, 8)); }
+  else { p.append(t); p.scrollTop = p.scrollHeight; }
+}
+$("c-suivre").onclick = () => { vtyActualise = !vtyActualise; $("c-suivre").classList.toggle("on", vtyActualise); };
+$("c-demon").onchange = () => { vtySuivi = null; };
+setInterval(() => {
+  if (!vtyActualise || !vtySuivi || vtyOccupe || document.hidden || $("p-coeur").offsetParent === null) return;
+  const s = vtySuivi; vtyOccupe = true;
+  api("api/vty", {port: s.port, cmd: s.cmd}).then(d => { if (vtySuivi === s) vtyRecu(s.cmd, d, true); }).finally(() => { vtyOccupe = false; });
+}, 2000);
 $("c-go").onclick = vty;
 $("c-cmd").onkeydown = e => { if (e.key === "Enter") vty(); };
 
