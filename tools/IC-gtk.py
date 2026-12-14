@@ -1466,7 +1466,8 @@ class Page(Gtk.Box):
     def _etat(self):
         if self.get_mapped():
             bus = self.sources.bus
-            self.l_etat.set_text("%s  ·  %s" % (self.sources.etat, "bus : %d acces/s du firmware aux puces" % bus.debit
+            self.l_etat.set_text("%s  ·  %s" % (self.sources.etat, ("bus : %d acces/s du firmware aux puces" % bus.debit if bus.debit else
+                                                         "journal du bus ARRETE : ce QEMU tourne sans lui, relancer avec osmo-all ... asm-logs")
                                  if bus.present else "pas de journal du bus (la SIM, les creneaux sur les fils) : lancer le banc avec osmo-all ... asm-logs"))
         return True
 
