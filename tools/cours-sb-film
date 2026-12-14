@@ -1,0 +1,79 @@
+#!/bin/bash
+# cours-sb-film - the screencast of the lesson « from the request of the mobile to the synchronisation
+# burst »: the chips of the phone (IC-gtk, page « Puces » of osmo-gtk) lit by gdb, with subtitles.
+#
+#   cours-sb-film [-b] [-t TENUE_S] [-o FILE.mp4]
+#       -b   (re)starts the bench first: osmo-all stop, then osmo-all pbx asm-logs
+#       -t   seconds each stage stays on screen (default 8)
+#       -o   the video (default ~/Vidéos/cours-sb-DATE.mp4)
+#
+# What it does: opens the window of the chips on top, records it (ffmpeg x11grab), connects to the gdb
+# of the ARM (telnet 0 44444) and runs « cours-sb » (qosmo/tools/lighting.gdb: one breakpoint per stage,
+# none holds the ARM), then restarts `mobile` so that the phone searches its cell again: request, radio,
+# FB task, FB found, AFC, SB task, SB decoded. Each stage lights its chips and shows its subtitle; the
+# square waves on the wires are the real accesses of the firmware (the bench must run with asm-logs).
+# Needs: the bench of osmo-all with gdb (the default) - DISPLAY, ffmpeg, xdotool, xwininfo.
+set -u
+ICI="$(dirname "$(readlink -f "$0")")"
+banc=0; tenue=8; sortie=""
+while getopts "bt:o:h" o; do case $o in b) banc=1 ;; t) tenue="$OPTARG" ;; o) sortie="$OPTARG" ;;
+    *) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac; done
+export DISPLAY="${DISPLAY:-:0}"
+U="${SUDO_USER:-$(stat -c %U "$ICI")}"; MAISON="$(getent passwd "$U" | cut -d: -f6)"
+[ -n "$sortie" ] || { mkdir -p "$MAISON/Vidéos"; sortie="$MAISON/Vidéos/cours-sb-$(date +%Y%m%d-%H%M%S).mp4"; }
+EVTS="${LIGHTING_FICHIER:-/dev/shm/calypso_gdb_puces.jsonl}"
+dire() { echo "cours-sb-film : $*"; }
+rater() { echo "cours-sb-film : $*" >&2; exit 1; }
+for c in ffmpeg xdotool xwininfo tmux python3; do command -v $c >/dev/null || rater "$c manque"; done
+
+if [ "$banc" = 1 ]; then
+    dire "démarrage du banc (osmo-all pbx asm-logs)"
+    osmo-all stop >/dev/null 2>&1; sleep 2
+    ( cd /root 2>/dev/null || cd /; osmo-all pbx asm-logs ) || rater "osmo-all n'a pas démarré le banc"
+fi
+tmux has-session -t osmo-all 2>/dev/null || rater "le banc ne tourne pas (session tmux osmo-all) : relancer avec -b"
+for _ in $(seq 150); do ss -ltnH 2>/dev/null | grep -q ":${GDB_TELNET:-44444} " && break; sleep 0.2; done
+ss -ltnH | grep -q ":${GDB_TELNET:-44444} " || rater "pas de console gdb sur le port ${GDB_TELNET:-44444} (banc lancé avec no-gdb ?) : relancer avec -b"
+[ -e /dev/shm/calypso_bus ] || dire "attention : pas de journal du bus, donc pas de créneaux sur les fils (banc sans asm-logs ; -b le relance avec)"
+# the phone must be up before the lesson: its layer 2 socket, then mobile on its VTY
+for _ in $(seq 300); do (exec 3<>/dev/tcp/127.0.0.1/4247) 2>/dev/null && break; sleep 0.5; done
+MOBILE="$(tmux list-windows -t osmo-all -F '#{window_name}	#{pane_start_command}' | sed -n 's/^mobile\t//p' | sed 's/^"//; s/"$//')"
+[ -n "$MOBILE" ] || rater "pas de fenêtre mobile dans la session osmo-all"
+
+FIN=()
+finir() { local p; for p in "${FIN[@]}"; do kill "$p" 2>/dev/null; done; }
+trap finir EXIT
+: > "$EVTS.debut" 2>/dev/null; DEBUT=$(stat -c %s "$EVTS" 2>/dev/null || echo 0); rm -f "$EVTS.debut"
+
+IC_GTK_TAILLE="${COURS_TAILLE:-1600x900}" IC_GTK_DESSUS=1 python3 "$ICI/IC-gtk.py" >/dev/null 2>&1 &
+IC=$!; FIN+=("$IC")
+W=""; for _ in $(seq 100); do W="$(xdotool search --onlyvisible --pid "$IC" 2>/dev/null | tail -1)"; [ -n "$W" ] && break; sleep 0.2; done
+[ -n "$W" ] || rater "la fenêtre des puces ne s'est pas ouverte"
+xdotool windowactivate "$W" 2>/dev/null; sleep 2
+eval "$(xwininfo -id "$W" | sed -n 's/^ *Absolute upper-left X: *\(.*\)$/X=\1/p; s/^ *Absolute upper-left Y: *\(.*\)$/Y=\1/p; s/^ *Width: *\(.*\)$/L=\1/p; s/^ *Height: *\(.*\)$/H=\1/p')"
+L=$((L / 2 * 2)); H=$((H / 2 * 2))
+ffmpeg -loglevel error -y -f x11grab -framerate 25 -video_size "${L}x${H}" -i "$DISPLAY+$X,$Y" \
+       -c:v libx264 -preset veryfast -crf 20 -pix_fmt yuv420p "$sortie" </dev/null &
+FF=$!
+dire "enregistrement de la fenêtre ${L}x${H} -> $sortie"
+sleep 2
+
+# gdb: the lesson (the telnet session must stay open: closing it kills gdb and its breakpoints)
+exec 9<>/dev/tcp/127.0.0.1/"${GDB_TELNET:-44444}" || rater "connexion à gdb impossible"
+sleep 4; printf 'cours-sb %s\r\n' "$tenue" >&9
+for _ in $(seq 50); do [ "$(stat -c %s "$EVTS" 2>/dev/null || echo 0)" -gt "$DEBUT" ] && break; sleep 0.2; done
+[ "$(stat -c %s "$EVTS" 2>/dev/null || echo 0)" -gt "$DEBUT" ] || dire "attention : gdb n'a rien publié (lighting.gdb est-il sourcé ?)"
+T0=$(date +%s); sleep 2
+dire "relance de mobile : le téléphone cherche sa cellule"
+tmux respawn-window -k -t osmo-all:mobile "$MOBILE"
+ok=0; for _ in $(seq 240); do tail -c +$((DEBUT + 1)) "$EVTS" 2>/dev/null | grep -q '"7\. ' && { ok=1; break; }; sleep 0.5; done
+[ "$ok" = 1 ] && dire "SB décodé" || dire "attention : pas de SB en 120 s (le cours s'arrête où il en est)"
+N=$(tail -c +$((DEBUT + 1)) "$EVTS" 2>/dev/null | wc -l)
+# the page plays the stages one after the other, each for TENUE: wait for the last one to be told
+RESTE=$(python3 -c "import sys,time; print(max(3, int($T0 + $N * $tenue + 3 - time.time())))")
+dire "$N étapes, encore $RESTE s à l'écran"
+sleep "$RESTE"
+printf 'cours-fin\r\n' >&9; sleep 1; exec 9>&-
+kill -INT "$FF" 2>/dev/null; wait "$FF" 2>/dev/null
+chown "$U": "$sortie" 2>/dev/null
+dire "fini : $sortie ($(du -h "$sortie" 2>/dev/null | cut -f1))"

@@ -21,6 +21,7 @@
 #   IC-gtk.py [--instance N]     N = 1: the bench; 4: the lone firmware; ...
 import argparse
 import collections
+import json
 import math
 import mmap
 import os
@@ -819,6 +820,8 @@ class Schema(Gtk.DrawingArea):
         self.activite = {}                                      # wire -> glow
         self.pos = {}                                           # key -> (x, y, w) of its row
         self.selection = None
+        self.gdb = {}                           # row -> glow of the gdb functions (lighting.gdb)
+        self.gdb_puces = set()                  # chips lit by the stage of the lesson being told
         self.zoom, self.zoome = None, None      # the chip shown in close-up, and who to tell
         self.bus = sources.bus
         self.eclat_puce, self.gel = {}, False
@@ -876,7 +879,7 @@ class Schema(Gtk.DrawingArea):
         self.vols = suite
         for k in list(self.eclat_puce):
             self.eclat_puce[k] = max(0.0, self.eclat_puce[k] - dt * 2.5)
-        for d in (self.eclat, self.activite):
+        for d in (self.eclat, self.activite, self.gdb):
             for k in list(d):
                 d[k] = max(0.0, d[k] - dt * 1.6)
         self.queue_draw()
@@ -1024,6 +1027,12 @@ class Schema(Gtk.DrawingArea):
             cr.set_source_rgb(*col) if n != self.selection else cr.set_source_rgb(1, 1, 1)
             cr.set_line_width((1.6 if n != self.selection else 2.4) + 3.0 * self.eclat_puce.get(n, 0.0))
             cr.stroke()
+            if n in self.gdb_puces:                             # a chip of the stage being told: lit
+                self._arrondi(cr, x - 3, y - 3, w + 6, h + 6, 10)
+                cr.set_source_rgba(1.0, 0.95, 0.3, 0.75 + 0.25 * math.sin(time.time() * 5))
+                cr.set_line_width(4)
+                cr.stroke()
+                cr.set_source_rgb(*col)
             cr.arc(x + 10, y + 10, 3, 0, 2 * math.pi)           # pin 1 mark
             cr.fill()
             cr.set_source_rgb(0.95, 0.95, 0.97)
@@ -1045,6 +1054,15 @@ class Schema(Gtk.DrawingArea):
             cr.set_source_rgb(0.25 + 0.5 * e, 0.3 + 0.3 * e, 0.34 + 0.6 * e)
             cr.set_line_width(1)
             cr.stroke()
+            g = self.gdb.get(cle, 0.0)
+            if g > 0:                                           # the row gdb is on: a bright frame
+                cr.rectangle(x - 2, y - 2, w + 4, 21)
+                cr.set_source_rgba(1.0, 0.95, 0.3, min(1.0, g * 1.6))
+                cr.set_line_width(3)
+                cr.stroke()
+                cr.rectangle(x, y, w, 17)
+                cr.set_source_rgba(1.0, 0.95, 0.3, 0.35 * g)
+                cr.fill()
             cr.set_font_size(10)
             large = w >= 250
             if large and adr:                                   # the address: ARM side · DSP side
@@ -1307,10 +1325,27 @@ class Page(Gtk.Box):
             "par seconde. <b>Sans le journal du bus</b> (banc lance sans <tt>osmo-all ... asm-logs</tt>) rien ne circule : "
             "les registres clignotent seulement, et la SIM, qui n a que ce journal, ne s allume pas. La voix (ecouteur, micro) "
             "n avance que sur un canal de parole.")
+        self.l_sous = Gtk.Label(xalign=0.5, wrap=True)      # the subtitle of the gdb lesson
+        self.l_sous.set_justify(Gtk.Justification.CENTER)
+        self.l_sous.set_margin_top(8)
+        self.l_sous.set_margin_bottom(8)
+        self.l_sous.set_margin_start(40)
+        self.l_sous.set_margin_end(40)
+        self.l_sous.set_no_show_all(True)
+        b.pack_start(self.l_sous, False, False, 0)
         b.pack_start(self.l_aide, False, False, 0)
         b.pack_start(self.chrono, False, False, 0)
         self.chrono.set_no_show_all(True)
         GLib.timeout_add(500, self._etat)
+        # [2026-12-14] THE GDB FUNCTIONS (qosmo/tools/lighting.gdb, sourced by telnet 0 44444: lighting,
+        # cours-sb): each event is a line of the file - rows to blink in order with the value gdb read,
+        # chips to light, a subtitle. They are played here one after the other.
+        self.gdb_fichier, self.gdb_pos, self.gdb_file, self.gdb_cour = "/dev/shm/calypso_gdb_puces.jsonl", 0, [], None
+        try:
+            self.gdb_pos = os.path.getsize(self.gdb_fichier)     # what was said before is not replayed
+        except OSError:
+            pass
+        GLib.timeout_add(40, self._gdb)
         GLib.timeout_add(300, self._table)
         self.connect("map", lambda *_: self._actif(True))
         self.connect("unmap", lambda *_: self._actif(False))
@@ -1485,6 +1520,62 @@ class Page(Gtk.Box):
                     it[0], it[1], it[2] = l
         return True
 
+    def _gdb(self):
+        if not self.get_mapped():
+            return True
+        try:
+            n = os.path.getsize(self.gdb_fichier)
+            if n < self.gdb_pos:
+                self.gdb_pos = 0
+            if n > self.gdb_pos:
+                with open(self.gdb_fichier) as f:
+                    f.seek(self.gdb_pos)
+                    bloc = f.read()
+                fin = bloc.rfind("\n")
+                if fin >= 0:
+                    self.gdb_pos += len(bloc[:fin + 1].encode())
+                    for l in bloc[:fin].split("\n"):
+                        try:
+                            self.gdb_file.append(json.loads(l))
+                        except ValueError:
+                            pass
+        except OSError:
+            pass
+        t = time.time()
+        c = self.gdb_cour
+        if c is None and self.gdb_file:
+            d = self.gdb_file.pop(0)
+            pas = list(d.get("pas") or []) * max(1, int(d.get("tours") or 1))
+            delai = max(0.03, float(d.get("delai") or 0.25))
+            c = self.gdb_cour = {"pas": pas, "delai": delai, "t0": t, "i": 0, "puces": list(d.get("puces") or []),
+                                 "fin": t + max(float(d.get("tenue") or 0), len(pas) * delai + 0.4)}
+            txt = d.get("texte") or ""
+            if txt:
+                self.l_sous.set_markup("<span size='x-large'><b>%s</b>\n%s</span>" % (
+                    GLib.markup_escape_text(d.get("titre") or ""), GLib.markup_escape_text(txt)))
+                self.l_sous.show()
+            else:
+                self.l_sous.hide()
+            self.schema.gdb_puces = set(c["puces"])
+        if c:
+            pas = c["pas"]
+            if pas and c["i"] >= len(pas) and t < c["fin"] - c["delai"] and c["puces"]:
+                c["i"], c["t0"] = 0, t                          # a lesson stage: its rows go round while it is held
+            while c["i"] < len(pas) and t - c["t0"] >= c["i"] * c["delai"]:
+                cle, v = pas[c["i"]]
+                c["i"] += 1
+                self.schema.gdb[cle] = 1.0
+                if v is not None and not str(cle).startswith(("api.", "dsp.")):     # those have a live source
+                    self.sources.v[cle] = int(v)
+                if not c["puces"]:
+                    self.l_etat.set_text("gdb : %s%s  (%d/%d)" % (cle, "" if v is None else " = %x" % v, c["i"], len(pas)))
+            if t >= c["fin"]:
+                self.gdb_cour = None
+                if not self.gdb_file:
+                    self.schema.gdb_puces = set()
+                    self.l_sous.hide()
+        return True
+
     def _retour(self, *_):
         self.schema.zoom = None
         self.b_retour.hide()
@@ -1513,7 +1604,14 @@ class Page(Gtk.Box):
 class Fenetre(Gtk.Window):
     def __init__(self, instance):
         super().__init__(title="IC - les puces du telephone (instance %d)" % instance)
-        self.set_default_size(1880, 1000)
+        # IC_GTK_TAILLE=LxH and IC_GTK_DESSUS=1: the window of a screencast (tools/cours-sb-film)
+        try:
+            l, h = (int(x) for x in os.environ.get("IC_GTK_TAILLE", "1880x1000").lower().split("x"))
+        except ValueError:
+            l, h = 1880, 1000
+        self.set_default_size(l, h)
+        if os.environ.get("IC_GTK_DESSUS") == "1":
+            self.set_keep_above(True)
         self.add(Page(instance))
         self.connect("destroy", Gtk.main_quit)
 

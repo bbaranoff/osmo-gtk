@@ -10,6 +10,7 @@ install:
 	for c in $(WINDOW); do ln -sfn $(CURDIR)/tools/osmo-ms-pont.py $(BINDIR)/$$c; done
 	for c in $(C123); do ln -sfn $(CURDIR)/tools/osmo-c123-gtk.py $(BINDIR)/$$c; done
 	ln -sfn $(CURDIR)/tools/IC-gtk.py $(BINDIR)/IC-gtk
+	ln -sfn $(CURDIR)/tools/cours-sb-film $(BINDIR)/cours-sb-film
 	for c in presentation run instances; do f=$$(ls tools/osmo-gtk-$$c.*); ln -sfn $(CURDIR)/$$f $(BINDIR)/osmo-gtk-$$c; done
 	@echo "osmo-gtk : $(WINDOW) $(C123) IC-gtk osmo-gtk-presentation osmo-gtk-run osmo-gtk-instances -> $(BINDIR)"
 
