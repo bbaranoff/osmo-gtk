@@ -139,6 +139,7 @@ class Lcd:
         self.seq = -1
         self.flags = 0
         self.pages = b""
+        self.brut = None              # last image read, header included: what "changed" means
         self.w, self.h, self.modele = LCD_W, LCD_H, "c123"
         self.surface = cairo.ImageSurface(cairo.FORMAT_RGB24, self.w, self.h)
         self.vivant = False
@@ -160,8 +161,12 @@ class Lcd:
         taille = w * h * pages if modele == "c139" else w * pages
         if not (1 <= w <= 256 and 1 <= h <= 256) or len(buf) < LCD_HDR + taille:
             return False
-        if seq == self.seq and self.vivant:
+        # CHANGED = the bytes differ, not only the counter: a QEMU that restarts counts again from
+        # 1 and can come back to the counter already shown with another picture
+        brut = buf[:LCD_HDR + taille]
+        if brut == self.brut and self.vivant:
             return False
+        self.brut = brut
         if (w, h, modele) != (self.w, self.h, self.modele):
             self.w, self.h, self.modele = w, h, modele
             self.surface = cairo.ImageSurface(cairo.FORMAT_RGB24, w, h)
@@ -227,6 +232,25 @@ class Clavier:
             return False
 
 
+def qemu_ecoute(path):
+    """True if an emulator is bound to the key socket `path` (calypso_armio.c binds it for the whole
+    life of QEMU). A dead QEMU leaves the socket file and the image in /dev/shm: connecting to the
+    datagram socket is refused when nobody listens. Without a path, or on any other error: True
+    (no verdict, the image alone decides)."""
+    if not path:
+        return True
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    try:
+        s.connect(path)
+        return True
+    except (ConnectionRefusedError, FileNotFoundError):
+        return False
+    except OSError:
+        return True
+    finally:
+        s.close()
+
+
 FENETRES = []
 
 
@@ -254,6 +278,12 @@ class Fenetre(Gtk.Window):
         self.pixbuf = self._charger_image(args.image)
         self.lcd = Lcd(args.lcd)
         self.clavier = Clavier(args.keys)
+        # AT LAUNCH the screen is read at once (the first drawing is already the live picture, not a
+        # grey frame), and the emulator is probed: an image left in /dev/shm by a QEMU that is
+        # gone is the screen of the PREVIOUS run, it is shown under « QEMU absent », not as live
+        self.qemu_vivant = qemu_ecoute(args.keys)
+        self.tics = 0
+        self.lcd.lire()
         self.enfoncees = set()
         # a Magnetite C139 is never a TRX of the BTS (trx traces of an old run do not count)
         self.trx = instance_est_trx(args.instance) if args.instance and self.modele != "c139" else False
@@ -277,10 +307,23 @@ class Fenetre(Gtk.Window):
         boite.pack_start(self.zone, True, True, 0)
         self.statut = Gtk.Label(xalign=0)
         self.statut.set_margin_start(6)
+        # the window keeps the WIDTH OF THE PHOTO: the status line is cut with "..." (whole in its
+        # tooltip) instead of widening the window when its message gets long
+        self.statut.set_ellipsize(Pango.EllipsizeMode.END)
+        self.statut.set_max_width_chars(1)
+        self.set_resizable(False)
+        if not args.plug:
+            # black around the phone and under it (embedded, osmo-gtk gives its own surface)
+            css = Gtk.CssProvider()
+            css.load_from_data(b"window, box { background-color: #000000; } label { color: #b8b8b8; font-size: 85%; }")
+            Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css,
+                                                     Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         boite.pack_start(self.statut, False, False, 2)
         self.connect("key-press-event", self.touche_pc)
         self.connect("key-release-event", self.touche_pc)
         self.connect("destroy", fenetre_fermee)
+        # shown (or shown again, embedded in osmo-gtk): the screen is read and drawn again
+        self.zone.connect("map", lambda *_: self.rafraichir())
         GLib.timeout_add(40, self.tic)
         self._statut()
 
@@ -365,7 +408,7 @@ class Fenetre(Gtk.Window):
         cr.get_source().set_filter(cairo.FILTER_NEAREST)
         cr.paint()
         cr.restore()
-        if not self.lcd.vivant:
+        if not (self.lcd.vivant and self.qemu_vivant):
             cr.set_source_rgba(0, 0, 0, 0.55)
             cr.rectangle(x, y, w, h)
             cr.fill()
@@ -515,7 +558,20 @@ class Fenetre(Gtk.Window):
         self._statut("zones sauvees dans %s" % self.args.zones)
 
     # --- loop --------------------------------------------------------------
+    def rafraichir(self):
+        """The shared image read again from scratch and the photo redrawn, whatever the counter."""
+        self.lcd.brut = None
+        self.lcd.lire()
+        self.zone.queue_draw()
+        self._statut()
+
     def tic(self):
+        self.tics += 1
+        if self.tics % 25 == 0:                       # every second: is the emulator still there?
+            vivant = qemu_ecoute(self.args.keys)
+            if vivant != self.qemu_vivant:
+                self.qemu_vivant = vivant             # gone: « QEMU absent » ; back: a fresh screen
+                self.rafraichir()
         if self.lcd.vivant and not self.modele_force and self.lcd.modele != self.modele:
             self._changer_modele(self.lcd.modele)
         if self.lcd.lire():
@@ -531,10 +587,14 @@ class Fenetre(Gtk.Window):
     def _statut(self, msg=None):
         if self.calibrage is not None and msg is None:
             msg = "calibrage : %s : coin haut-gauche" % ORDRE_ZONES[0]
-        etat = "LCD %s (v%d)" % ("vivant" if self.lcd.vivant else "absent", max(self.lcd.seq, 0))
+        etat = "LCD %s (v%d)" % ("vivant" if self.lcd.vivant and self.qemu_vivant else
+                                 "fige, QEMU absent" if self.lcd.vivant else "absent", max(self.lcd.seq, 0))
         clav = "touches -> %s%s" % (self.args.keys, " (%s)" % self.clavier.erreur if self.clavier.erreur else "")
         inst = "instance %s%s · " % (self.args.instance, " (TRX de la BTS)" if self.trx else "") if self.args.instance else ""
-        self.statut.set_text("%s%s · %s%s" % (inst, etat, clav, " · " + msg if msg else ""))
+        texte = "%s%s · %s%s" % (inst, etat, clav, " · " + msg if msg else "")
+        self.statut.set_text(texte)
+        if not self.args.plug:
+            self.statut.set_tooltip_text(texte)
 
 
 def _role(texte):
