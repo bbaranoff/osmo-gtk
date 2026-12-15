@@ -470,7 +470,7 @@ def etat(qui, admin):
     if any(m["etat"] == "en marche" for m in d["miens"]) and f.get("imsi"):
         # what the mobile itself says: the cache of the MSC still holds the IMSI of the last run
         port = port_de(qui)
-        d["inscrit"] = bool(port) and "normal service" in (moteur.vty(port, ["show ms"], 2.0) or "")
+        d["inscrit"] = bool(port) and "service is normal" in (moteur.vty(port, ["show ms"], 2.0) or "")
     return d
 
 
