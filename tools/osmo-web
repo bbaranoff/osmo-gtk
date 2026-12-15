@@ -29,12 +29,14 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 ICI = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, ICI)
 import osmo_moteur as moteur  # noqa: E402
+import osmo_web_visiteurs as visiteurs  # noqa: E402
 from osmo_gtk_banc import CORE, profil_ppa  # noqa: E402
 from osmo_gtk_procs import pid_de, pid_proc, port_mobile  # noqa: E402
 
@@ -108,6 +110,12 @@ class Diffusion:
 
 DIFFUSION = None
 LECTURE = False
+# [2026-12-15] --admin ADDRESS: behind a proxy that signs visitors in and names them in X-Auth-Email
+# (c54x.org/web: the Cloudflare Worker c54x-google-auth). With it, THE BENCH IS THE ADMIN'S ONLY:
+# whoever else comes is a visitor - he goes everywhere but READS: the VTY takes his « show ... »
+# only, he does not start or stop the bench; his messenger and his mobile are his own (osmo_web_visiteurs).
+# Without --admin nothing changes (the bench on its own machine has no visitors).
+ADMINS = set()
 BANC = {"proc": None, "sortie": [], "quoi": ""}
 
 
@@ -358,6 +366,25 @@ class Requete(BaseHTTPRequestHandler):
                 return False
         return True
 
+    def _visiteur(self):
+        return bool(ADMINS) and (self.headers.get("X-Auth-Email") or "").strip().lower() not in ADMINS
+
+    def _qui(self):
+        """Who asks, behind the sign-in: (address, administrator?) - (None, False) without --admin."""
+        q = (self.headers.get("X-Auth-Email") or "").strip().lower()[:200]
+        return (q or None, q in ADMINS) if ADMINS else (None, False)
+
+    @staticmethod
+    def _show(cmd):
+        """What a reader may type in a VTY: « show ... », but not the configs (they hold keys and passwords)."""
+        return bool(re.match(r"show\s", cmd)) and not re.match(r"show\s+(run|start)", cmd)
+
+    def _coeur_refuse(self):
+        if self._visiteur():
+            self._json({"erreur": "le coeur de reseau est reserve a l administrateur"}, 403)
+            return True
+        return False
+
     def _json(self, d, code=200):
         b = json.dumps(d).encode()
         self.send_response(code)
@@ -366,6 +393,37 @@ class Requete(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(b)))
         self.end_headers()
         self.wfile.write(b)
+
+    def _cfile(self, sens):
+        """Sends the last slice of the recorder (sens: dl or ul) as a file: the bytes [start, start+len)
+        of the continuous record, read as they are sent - nothing is copied on the bench."""
+        t = moteur.Enregistreur.dernieres.get(sens)
+        if not t:
+            return self._json({"erreur": "aucune tranche enregistree (Enregistrer, puis Arreter)"}, 404)
+        try:
+            f = open(t["src"], "rb")
+        except OSError as e:
+            return self._json({"erreur": "%s : %s" % (t["src"], e.strerror)}, 410)
+        with f:
+            if os.fstat(f.fileno()).st_size < t["start"] + t["len"]:    # the record started again since
+                return self._json({"erreur": "l enregistrement continu a ete relance : la tranche n y est plus"}, 410)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Disposition", 'attachment; filename="%s"' % os.path.basename(t["out"]))
+            self.send_header("Content-Length", str(t["len"]))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            f.seek(t["start"])
+            reste = t["len"]
+            try:
+                while reste > 0:
+                    b = f.read(min(reste, 1 << 20))
+                    if not b:
+                        break
+                    self.wfile.write(b)
+                    reste -= len(b)
+            except OSError:
+                pass                        # the browser gave up
 
     def do_GET(self):
         if not self._hote_ok():
@@ -405,7 +463,9 @@ class Requete(BaseHTTPRequestHandler):
             finally:
                 DIFFUSION.sortir(f)
         elif u.path == "/api/etat":
-            self._json(etat_du_banc())
+            e = etat_du_banc()
+            e["visiteur"] = self._visiteur()
+            self._json(e)
         elif u.path == "/api/spectres":
             try:
                 s = moteur.spectres()
@@ -425,6 +485,8 @@ class Requete(BaseHTTPRequestHandler):
             self._json({"texte": PAS_COULEUR.sub("", txt) if txt is not None else "(%s)\n" % absent,
                         "source": source})
         elif u.path == "/api/terminal":      # what the VTY session wrote since `pos` (waits up to 10 s)
+            if self._coeur_refuse():
+                return
             q = parse_qs(u.query)
             try:
                 port, pos = int(q.get("port", ["0"])[0]), int(q.get("pos", ["0"])[0])
@@ -435,7 +497,30 @@ class Requete(BaseHTTPRequestHandler):
             texte, fin = Terminal.de(port).depuis(pos, 10.0)
             self._json({"texte": texte, "pos": fin})
         elif u.path == "/api/sms":
+            qui, admin = self._qui()
+            if qui and not admin:               # a visitor: HIS messenger, the SMS of his own mobile
+                port, f = visiteurs.port_de(qui), visiteurs.inscrire(qui)
+                m = re.search(r"call control state:\s*(\S+)", moteur.vty(port, ["show ms"], 1.5) or "") if port else None
+                return self._json({"messages": visiteurs.fil(qui), "moi": f.get("numero", ""),
+                                   "appel": "" if not m or m.group(1) in ("NULL", "IDLE") else m.group(1)})
             self._json({"messages": fil(), "moi": numero_du_mobile(), "appel": etat_appel()})
+        elif u.path == "/api/son":           # the sound of his mobile's call, as it comes (raw s16le, 8 kHz)
+            qui, admin = self._qui()
+            a = visiteurs.anneaux(qui, admin) if qui else None
+            if not a:
+                return self._json({"erreur": "lance d abord ton mobile (Vue d ensemble)"}, 409)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Cache-Control", "no-store, no-transform")
+            self.send_header("X-Accel-Buffering", "no")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            visiteurs.diffuser(a[0], self.wfile)
+        elif u.path == "/api/ms":            # the visitor's number and mobile (the administrator's instances)
+            qui, admin = self._qui()
+            self._json(visiteurs.etat(qui, admin) if qui else {"actif": False})
+        elif u.path == "/api/cfile":         # the last recorded slice, to download (the dd of the result, done here)
+            self._cfile(q.get("sens", "dl"))
         elif u.path == "/api/infos":
             from osmo_gtk_infos import infos_texte
             self._json({"texte": infos_texte()})
@@ -450,9 +535,30 @@ class Requete(BaseHTTPRequestHandler):
         except ValueError:
             return self._json({"erreur": "JSON attendu"}, 400)
         u = urlparse(self.path).path
+        if u == "/api/son":                 # the microphone of the page, into the uplink of HIS mobile
+            import base64
+            qui, admin = self._qui()
+            a = visiteurs.anneaux(qui, admin) if qui else None
+            if not a or not a[1]:
+                return self._json({"erreur": "pas de micro ici"}, 409)
+            try:
+                pcm = base64.b64decode(str(d.get("pcm") or ""), validate=True)
+            except ValueError:
+                return self._json({"erreur": "pcm attendu"}, 400)
+            return self._json({"ok": visiteurs.micro(a[1], pcm)})
+        if u in ("/api/ms", "/api/inscription"):
+            qui, admin = self._qui()
+            if not qui:
+                return self._json({"erreur": "pas de visiteurs ici (osmo-web --admin, derriere l inscription)"}, 400)
+            if u == "/api/inscription":     # asked by the sign-up itself (the Worker), with the name Google gave
+                from urllib.parse import unquote
+                return self._json({} if admin else visiteurs.inscrire(qui, unquote(self.headers.get("X-Auth-Name") or "").strip()))
+            return self._json(visiteurs.commande(qui, admin, d))
         if u == "/api/commande":
             self._json(DIFFUSION.commande(d))
         elif u == "/api/vty":
+            if self._coeur_refuse():                # the core network: the administrator only
+                return
             # only the VTY of the daemons of the bench and of its mobile: not a telnet to anywhere
             ports = {p for _n, _p, p in CORE if p} | {port_mobile()}
             try:
@@ -465,11 +571,13 @@ class Requete(BaseHTTPRequestHandler):
                 mots = moteur.vty_completer(port, str(d.get("completer"))[:400])
                 return self._json({"mots": mots or [], "erreur": None if mots is not None else "pas de reponse"})
             cmd = str(d.get("cmd") or "").strip()[:400]
-            if LECTURE and not re.match(r"show\s", cmd):
+            if (LECTURE or self._visiteur()) and not self._show(cmd):
                 return self._json({"texte": "lecture seule : seules les commandes « show ... » passent\n"})
             r = moteur.vty(port, [cmd]) if cmd else ""
             self._json({"texte": r if r is not None else "VTY %d : pas de reponse (le demon tourne-t-il ?)\n" % port})
         elif u == "/api/terminal":
+            if self._coeur_refuse():
+                return
             try:
                 port = int(d.get("port"))
             except (TypeError, ValueError):
@@ -477,37 +585,48 @@ class Requete(BaseHTTPRequestHandler):
             if port not in ports_vty():
                 return self._json({"erreur": "port VTY inconnu"}, 400)
             cmd = re.sub(r"[\r\n\x00-\x1f]", " ", str(d.get("cmd") or ""))[:400].strip()
-            if LECTURE and not re.match(r"show\s", cmd):
+            if (LECTURE or self._visiteur()) and not self._show(cmd):
                 return self._json({"erreur": "lecture seule : seules les commandes « show ... » passent"})
             self._json({"ok": Terminal.de(port).ecrire(cmd)})
         elif u == "/api/appel":
             # the phone of the bench calls, answers, hangs up (« call 1 ... » in the VTY of mobile)
             if LECTURE:
                 return self._json({"erreur": "lecture seule"}, 400)
+            qui, admin = self._qui()
+            port_tel = visiteurs.port_de(qui) if qui and not admin else port_mobile()   # a visitor: HIS mobile
+            if not port_tel:
+                return self._json({"erreur": "lance d abord ton mobile (Vue d ensemble)"})
             action, vers = d.get("action"), re.sub(r"[^0-9+*#]", "", str(d.get("vers") or ""))[:20]
             cmd = {"appeler": "call 1 %s" % vers if vers else None, "decrocher": "call 1 answer",
                    "raccrocher": "call 1 hangup"}.get(action)
             if not cmd:
                 return self._json({"erreur": "action ou numero manquant"}, 400)
-            r = moteur.vty(port_mobile(), [cmd])
+            r = moteur.vty(port_tel, [cmd])
             APPEL["t"] = 0.0
             self._json({"erreur": None if r is not None else "le telephone ne repond pas (le banc tourne-t-il ?)",
                         "texte": r or ""})
         elif u == "/api/sms":
             # an SMS sent by the phone of the bench (« sms 1 NUMBER text » in the VTY of mobile)
+            qui, admin = self._qui()
+            sien = qui if qui and not admin else None       # a visitor: HIS messenger, HIS mobile
             if d.get("vider"):
                 if LECTURE:
                     return self._json({"erreur": "lecture seule"}, 400)
-                return self._json({"messages": fil(vider=True)})
+                return self._json({"messages": visiteurs.fil(sien, vider=True) if sien else fil(vider=True)})
             vers = re.sub(r"[^0-9+]", "", str(d.get("vers") or ""))[:20]
             texte = re.sub(r"[\r\n\x00-\x1f]", " ", str(d.get("texte") or "")).strip()[:160]
             if LECTURE or not vers or not texte:
                 return self._json({"erreur": "lecture seule" if LECTURE else "numero et texte attendus"}, 400)
-            r = moteur.vty(port_mobile(), ["sms 1 %s %s" % (vers, texte)])
+            port_tel = visiteurs.port_de(sien) if sien else port_mobile()
+            if not port_tel:
+                return self._json({"erreur": "lance d abord ton mobile (Vue d ensemble)"})
+            r = moteur.vty(port_tel, ["sms 1 %s %s" % (vers, texte)])
             if r is None:
                 return self._json({"erreur": "le telephone ne repond pas (le banc tourne-t-il ?)"})
-            self._json({"messages": fil(envoye=(vers, texte))})
+            self._json({"messages": visiteurs.fil(sien, envoye=(vers, texte)) if sien else fil(envoye=(vers, texte))})
         elif u == "/api/banc":
+            if self._coeur_refuse():
+                return
             self._json(banc(d.get("action")))
         else:
             self._json({"erreur": "inconnu"}, 404)
@@ -615,6 +734,42 @@ def _appli_trames(sk):
             pass
 
 
+# THE OTHER NODES (--pair): a call between a phone of this node and a mobile of another one is
+# emitted on the radio of that other node - here the uplink stays silent, and the app showed a
+# flat line during the call. While our uplink is silent, the one of a peer that carries a burst is
+# served instead, named. Asked with seul=1, so that a peer never asks back (no ping-pong).
+PAIRS = []
+PAIRS_MUETS = {}                # peer -> time until which it is not asked again (it did not answer)
+
+
+def _cloche(d):
+    """Does this uplink carry a burst? The +-100 kHz around the carrier well above the edges."""
+    p = d.get("psd") if isinstance(d, dict) else None
+    if not p or len(p) < 64:
+        return False
+    n = len(p)
+    k = max(2, int(100e3 * n / float(d.get("rate") or 1e6)))
+    centre = sum(p[n // 2 - k:n // 2 + k]) / (2 * k)
+    bords = (sum(p[:n // 4]) + sum(p[-(n // 4):])) / (2 * (n // 4))
+    return centre - bords > 6
+
+
+def _psd_des_pairs(src):
+    for pair in PAIRS:
+        if PAIRS_MUETS.get(pair, 0) > time.time():
+            continue
+        try:
+            with urllib.request.urlopen("http://%s:8081/psd?src=%s&seul=1" % (pair, src), timeout=1.2) as r:
+                d = json.loads(r.read().decode())
+        except (OSError, ValueError):
+            PAIRS_MUETS[pair] = time.time() + 15
+            continue
+        if _cloche(d):
+            d["label"] = "%s · noeud %s" % (d.get("label", ""), pair)
+            return d
+    return None
+
+
 class AppliSpectre(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -624,11 +779,14 @@ class AppliSpectre(BaseHTTPRequestHandler):
         if u.path != "/psd":
             self.send_error(404)
             return
-        src = parse_qs(u.query).get("src", ["bts"])[0]
+        q = parse_qs(u.query)
+        src = q.get("src", ["bts"])[0]
         try:
             d = moteur.spectres().psd("ul" if src == "ms" else "dl")
         except ImportError:
             d = {"error": "numpy manque sur le noeud"}
+        if src == "ms" and PAIRS and "seul" not in q and not _cloche(d):
+            d = _psd_des_pairs(src) or d
         b = json.dumps(d).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -667,11 +825,19 @@ def main():
     ap.add_argument("--port", type=int, default=int(os.environ.get("OSMO_WEB_PORT", "8080")))
     ap.add_argument("--bind", default="127.0.0.1", help="adresse d ecoute (defaut 127.0.0.1 ; pas de mot de passe)")
     ap.add_argument("--hote", action="append", default=[], help="nom servi derriere un proxy inverse (c54x.org)")
+    ap.add_argument("--admin", action="append", default=[], metavar="ADRESSE",
+                    help="derriere un mandataire qui nomme le visiteur (X-Auth-Email) : le coeur (VTY, demarrage / arret) n est qu a cette adresse")
     ap.add_argument("--lecture", action="store_true", help="lecture seule : ni demarrage / arret du banc, VTY « show » seulement")
     ap.add_argument("--appli", action="append", default=[], metavar="ADRESSE",
                     help="sert aussi l appli du telephone (network_monitoring) sur cette adresse du reseau local ou du tunnel : trames (ws 8080), spectres (http 8081)")
+    ap.add_argument("--pair", action="append", default=[], metavar="ADRESSE",
+                    help="un autre noeud (son adresse dans le tunnel, lui aussi lance avec --appli) : son montant est montre a l appli quand celui d ici est silencieux - l appel d un de ses mobiles avec un telephone d ici")
     a = ap.parse_args()
     LECTURE = a.lecture
+    ADMINS.update(x.strip().lower() for x in a.admin)
+    if ADMINS:
+        visiteurs.lancer_menage()
+    PAIRS[:] = a.pair
     DIFFUSION = Diffusion()
     for adresse in a.appli:
         try:

@@ -1,0 +1,506 @@
+"""osmo_web_visiteurs.py - the visitors of osmo-web behind a sign-in (osmo-web --admin).
+
+[2026-12-15] c54x.org/web: a visitor signs up (Google, through the Cloudflare Worker), and gets
+  - A PLACE IN THE HLR: an IMSI of his own (the bench's + 1000 + k) and a number (node, 9, k on
+    four digits: 190001, 190002...). osmo-hlr has no field for a name: the name is kept here, in
+    the register (REG), next to the number.
+  - A MOBILE HE CAN START: one of the instances 4, 5, 6 of the bench (« interface instance N »:
+    its DSP, its ARM, its mobile), with HIS SIM. Only while fewer than MAX_MS mobiles run at the
+    same time (the bench's own counts), one per visitor, stopped after DUREE.
+THE ADMINISTRATOR has the bench, and the instances 2 and 3 whenever he wants (the SIM of the
+instance, as « osmo-gtk-instances lancer N mobile » gives it).
+
+Nothing here is reachable without --admin: the bench on its own machine has no visitors.
+"""
+import json
+import os
+import re
+import secrets
+import subprocess
+import threading
+import time
+
+import osmo_moteur as moteur
+
+REG = os.environ.get("OSMO_WEB_VISITEURS", "/var/lib/osmo-web/visiteurs.json")
+RUN = os.environ.get("INTERFACE_RUN", "/tmp/interface")
+LOGS = os.environ.get("OSMO_ALL_DIR", "/tmp/osmo-all")
+CFG_BANC = os.environ.get("MOBILE_CFG") or "/root/.osmocom/bb/mobile.cfg"
+HLR, MSC = 4258, 4254
+SLOTS_VISITEURS, SLOTS_ADMIN = (4, 5, 6), (2, 3)
+MAX_MS = 4                      # a visitor starts his mobile only while fewer than this run
+DUREE = 30 * 60                 # a visitor's mobile is stopped after that
+TMUX = "osmo-instances"
+
+_verrou = threading.RLock()
+_echecs = {}                    # address -> (time, text) of his last start that failed, shown for 2 minutes
+_prises = {}                    # N -> {"qui": address, "t0": time, "etat": "demarrage" | "en marche" | error text}
+
+
+PRISES = os.path.join(RUN, "osmo-web-prises.json")     # who holds which instance: survives a restart of osmo-web
+
+
+def _garder():
+    """Called with the lock held, after _prises changed."""
+    try:
+        os.makedirs(RUN, exist_ok=True)
+        with open(PRISES + ".tmp", "w") as f:
+            json.dump({str(n): p for n, p in _prises.items()}, f)
+        os.replace(PRISES + ".tmp", PRISES)
+    except OSError:
+        pass
+
+
+def _reprendre():
+    try:
+        with open(PRISES) as f:
+            _prises.update({int(n): p for n, p in json.load(f).items()})
+    except (OSError, ValueError):
+        pass
+
+
+def _lire():
+    try:
+        with open(REG, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _ecrire(r):
+    os.makedirs(os.path.dirname(REG), exist_ok=True)
+    tmp = REG + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(r, f, ensure_ascii=False, indent=1)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, REG)
+
+
+def _imsi_du_banc():
+    try:
+        with open(CFG_BANC) as f:
+            m = re.search(r"^\s*imsi (\d{15})\s*$", f.read(), re.M)
+            return int(m.group(1)) if m else None
+    except OSError:
+        return None
+
+
+def _noeud():
+    try:
+        with open("/etc/osmocom/radio-plan.env") as f:
+            m = re.findall(r"^PLAN_NODE=([1-9])\s*$", f.read(), re.M)
+            return int(m[-1]) if m else 1
+    except OSError:
+        return 1
+
+
+def inscrire(qui, nom=""):
+    """The visitor's card (created the first time): name, number, IMSI - and his row in the HLR."""
+    with _verrou:
+        r = _lire()
+        f = r.get(qui)
+        if f:
+            if nom and not f.get("nom"):
+                f["nom"] = nom[:80]
+                _ecrire(r)
+            return f
+        base = _imsi_du_banc()
+        if base is None:
+            return {"erreur": "pas d IMSI dans %s : le banc est-il installe ?" % CFG_BANC}
+        k = 1 + max([v.get("k", 0) for v in r.values()] or [0])
+        if k > 9999:
+            return {"erreur": "plus de numero libre"}
+        f = {"k": k, "nom": nom[:80], "imsi": "%015d" % (base + 1000 + k), "numero": "%d9%04d" % (_noeud(), k),
+             "depuis": time.strftime("%Y-%m-%d %H:%M:%S")}
+        r[qui] = f
+        _ecrire(r)
+    _hlr(f)
+    return f
+
+
+def _hlr(f, ki=None):
+    """The row of the visitor in the HLR: created if absent, his number, and the key of his SIM when
+    the mobile starts. True when the HLR has it."""
+    c = ["subscriber imsi %s create" % f["imsi"], "subscriber imsi %s update msisdn %s" % (f["imsi"], f["numero"])]
+    if ki:
+        c.append("subscriber imsi %s update aud2g comp128v1 ki %s" % (f["imsi"], ki))
+    moteur.vty(HLR, c, 4.0)
+    return "IMSI: %s" % f["imsi"] in (moteur.vty(HLR, ["subscriber imsi %s show" % f["imsi"]], 3.0) or "")
+
+
+def _l2():
+    """The L1CTL sockets that listen: {1 (the bench's), N...} - a mobile can run on each."""
+    try:
+        s = subprocess.run(["ss", "-lxH"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    v = {int(n) for n in re.findall(r"/tmp/osmocom_l2_(\d)\b", s) if 2 <= int(n) <= 6}
+    if re.search(r"/tmp/osmocom_l2(\s|$)", s, re.M):
+        v.add(1)
+    return v
+
+
+def _env():
+    """The environment of what is started from here. As a systemd service osmo-web has no HOME: the
+    scripts of the bench (set -u, ~/.cache/dspcon/rom, ~/.osmocom/bb/mobile.cfg) stop without it."""
+    import pwd
+    u = pwd.getpwuid(os.getuid())
+    e = dict(os.environ)
+    e.setdefault("HOME", u.pw_dir)
+    e.setdefault("USER", u.pw_name)
+    e.setdefault("TERM", "xterm-256color")
+    e.setdefault("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+    return e
+
+
+def _instances(*a, delai=90):
+    try:
+        p = subprocess.run(["osmo-gtk-instances", *a], capture_output=True, text=True, timeout=delai, env=_env())
+        return p.returncode == 0, (p.stdout + p.stderr).strip()
+    except (OSError, subprocess.SubprocessError) as e:
+        return False, str(e)
+
+
+def _cfg(n, f, ki):
+    """The config of the mobile of instance N with the visitor's SIM: the bench's, with what
+    « interface instance N » changes in it (VTY port, sockets) and his IMSI and key."""
+    with open(CFG_BANC) as fh:
+        t = fh.read()
+    t = re.sub(r"^(\s*bind 127\.0\.0\.1 )\d+\s*$", lambda m: m.group(1) + str(4247 + 100 * (n - 1)), t, 1, re.M)
+    t = re.sub(r"^(\s*layer2-socket )\S+\s*$", lambda m: m.group(1) + "/tmp/osmocom_l2_%d" % n, t, 0, re.M)
+    t = re.sub(r"^(\s*sap-socket )\S+\s*$", lambda m: m.group(1) + "/tmp/osmocom_sap_%d" % n, t, 0, re.M)
+    t = re.sub(r"^(\s*imsi )\d+\s*$", lambda m: m.group(1) + f["imsi"], t, 0, re.M)
+    t = re.sub(r"^(\s*ki comp128)( [0-9a-fA-F]{2}){16}\s*$", lambda m: m.group(1) + "".join(" " + ki[i:i + 2] for i in range(0, 32, 2)), t, 0, re.M)
+    os.makedirs(RUN, exist_ok=True)
+    dst = os.path.join(RUN, "mobile_visiteur%d.cfg" % n)
+    with open(os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
+        fh.write(t)
+    return dst
+
+
+def _demarrer(n, qui, admin):
+    def dire(e):
+        if e.startswith("echec"):       # a start that failed holds no instance: stopped, freed, and said
+            _instances("arreter", str(n), delai=20)
+            with _verrou:
+                if _prises.get(n, {}).get("qui") == qui:
+                    del _prises[n]
+                    _garder()
+                _echecs[qui] = (time.time(), e)
+            return
+        with _verrou:
+            if _prises.get(n, {}).get("qui") == qui:
+                _prises[n]["etat"] = e
+                _garder()
+    if admin:                   # the instance as the bench gives it, its own SIM
+        ok, txt = _instances("lancer", str(n), "mobile")
+        return dire("en marche" if ok else "echec : " + txt[-200:])
+    f = inscrire(qui)
+    if f.get("erreur"):
+        return dire("echec : " + f["erreur"])
+    ok, txt = _instances("lancer", str(n), "aucun")         # its DSP and its ARM (the layer 1 of the bench)
+    if not ok:
+        return dire("echec : " + txt[-200:])
+    for _ in range(120):                                    # the firmware opens its L1CTL socket
+        if n in _l2():
+            break
+        time.sleep(0.5)
+    else:
+        return dire("echec : le telephone n a pas demarre (%s/ms%d-arm.log)" % (LOGS, n))
+    time.sleep(3)               # the firmware must be up: a mobile that calls too early waits for ever (as interface does)
+    ki = secrets.token_hex(16)
+    if not _hlr(f, ki):
+        return dire("echec : le HLR ne repond pas")
+    try:
+        cfg = _cfg(n, f, ki)
+    except OSError as e:
+        return dire("echec : %s" % e)
+    # HOME: his own, for his sms.txt (see _maison)
+    cmd = "env HOME=%s interface instance %d mobile -c %s 2>&1 | tee %s/ms%d-l23.log" % (_maison(f), n, cfg, LOGS, n)
+    subprocess.run(["tmux", "kill-window", "-t", "%s:ms%d-l23" % (TMUX, n)], capture_output=True, env=_env())
+    p = subprocess.run(["tmux", "new-window", "-d", "-t", TMUX, "-n", "ms%d-l23" % n, cmd], capture_output=True, text=True, env=_env())
+    dire("en marche" if p.returncode == 0 else "echec : tmux : " + p.stderr.strip()[-160:])
+
+
+def _arreter(n):
+    _instances("arreter", str(n), delai=20)
+    with _verrou:
+        _prises.pop(n, None)
+        _garder()
+
+
+def _menage():
+    """A visitor's mobile does not run for ever, and an instance of the visitors nobody holds is stopped."""
+    while True:
+        time.sleep(30)
+        vivants = _l2()
+        with _verrou:
+            finis = [n for n, p in _prises.items() if n in SLOTS_VISITEURS and time.time() - p["t0"] > DUREE]
+            finis += [n for n in SLOTS_VISITEURS if n in vivants and n not in _prises]
+        for n in finis:
+            _arreter(n)
+
+
+def lancer_menage():
+    with _verrou:
+        _reprendre()
+        for n in [n for n in _prises if n not in _l2()]:    # stopped while osmo-web was down
+            del _prises[n]
+    threading.Thread(target=_menage, daemon=True).start()
+
+
+# ── HIS MESSENGER: the SMS of HIS mobile only ──────────────────────────────────────────────────
+# mobile writes the SMS it receives in $HOME/.osmocom/bb/sms.txt: the visitor's mobile runs with a
+# HOME of its own (_maison), so its SMS never mix with those of the phone of the bench.
+def _maison(f):
+    d = os.path.join(os.path.dirname(REG), "ms", str(int(f["k"])))
+    os.makedirs(os.path.join(d, ".osmocom/bb"), exist_ok=True)
+    return d
+
+
+def port_de(qui):
+    """The VTY of the mobile this visitor runs, or None."""
+    with _verrou:
+        n = next((n for n, p in _prises.items() if p["qui"] == qui and p["etat"] == "en marche"), None)
+    return 4247 + 100 * (n - 1) if n else None
+
+
+def fil(qui, envoye=None, vider=False):
+    """His conversation, oldest first: [{"sens", "num", "texte", "t"}] (as osmo-web's fil())."""
+    f = inscrire(qui)
+    if f.get("erreur"):
+        return []
+    d = _maison(f)
+    recu, garde = os.path.join(d, ".osmocom/bb/sms.txt"), os.path.join(d, "fil.json")
+    with _verrou:
+        try:
+            with open(garde) as fh:
+                e = json.load(fh)
+            vus, messages = int(e["n"]), list(e["messages"])
+        except (OSError, ValueError, KeyError, TypeError):
+            vus, messages = 0, []
+        avant = (vus, len(messages))
+        if vider:
+            try:
+                open(recu, "w").close()
+            except OSError:
+                pass
+            vus, messages = 0, []
+        sms = []
+        try:
+            with open(recu, "rb") as fh:
+                lignes = fh.read()[-65536:].decode("utf-8", "replace").split("\n")
+        except OSError:
+            lignes = []
+        for l in lignes:
+            m = re.match(r"^\[SMS from (.*)\]\s*$", l)
+            if m:
+                sms.append({"de": m.group(1), "texte": ""})
+            elif sms and l.strip():
+                sms[-1]["texte"] += ("\n" if sms[-1]["texte"] else "") + l
+        if len(sms) < vus:
+            vus = 0
+        for m in sms[vus:]:
+            messages.append({"sens": "recu", "num": m["de"], "texte": m["texte"], "t": time.time()})
+        vus = len(sms)
+        if envoye:
+            messages.append({"sens": "envoye", "num": envoye[0], "texte": envoye[1], "t": time.time()})
+        del messages[:-500]
+        if avant != (vus, len(messages)) or vider:
+            try:
+                with open(garde + ".tmp", "w") as fh:
+                    json.dump({"n": vus, "messages": messages}, fh)
+                os.replace(garde + ".tmp", garde)
+            except OSError:
+                pass
+        return messages
+
+
+# ── THE SOUND of a call, in the browser ────────────────────────────────────────────────────────
+# The DSP ROM vocodes (CALYPSO_VSP=1): for every sample it reads the ring calypso_pcm_ul (what the
+# mobile says) and writes calypso_pcm_dl (what it hears), 8 kHz, int16 (interface/pont/vsp_audio.py:
+# header uint32 written, uint32 size, then size samples; ONE writer per ring). An instance has its
+# rings in /dev/shm/calypsoN. The page plays the downlink ring and feeds the uplink one with the
+# microphone the browser gave it. The bench's own phone: listened to only (vsp_audio.py is the
+# writer of its uplink ring).
+SON_N = 16000
+_son_verrou = threading.Lock()
+
+
+def anneaux(qui, admin):
+    """(downlink ring, uplink ring or None) of the mobile this user may hear, or None."""
+    if admin:           # the phone of the bench; its microphone too, unless the voice of the host holds it
+        if not os.path.exists("/dev/shm/calypso_pcm_dl"):
+            return None
+        hote = subprocess.run(["pgrep", "-f", "vsp_audio|norf.py vsp| vsp$"], capture_output=True).returncode == 0
+        return ("/dev/shm/calypso_pcm_dl", None if hote else "/dev/shm/calypso_pcm_ul")
+    with _verrou:
+        n = next((n for n, p in _prises.items() if p["qui"] == qui and p["etat"] == "en marche"), None)
+    d = "/dev/shm/calypso%d" % n if n else ""
+    return (d + "/calypso_pcm_dl", d + "/calypso_pcm_ul") if n and os.path.exists(d + "/calypso_pcm_dl") else None
+
+
+def _anneau(chemin):
+    import mmap
+    fd = os.open(chemin, os.O_RDWR)
+    try:
+        return mmap.mmap(fd, 8 + 2 * SON_N)
+    finally:
+        os.close(fd)
+
+
+def diffuser(chemin, sortie, duree=1200):
+    """The downlink ring to `sortie` as it fills (raw s16le, 8 kHz), until the listener leaves."""
+    import struct
+    try:
+        m = _anneau(chemin)
+    except (OSError, ValueError):
+        return
+    lu, fin, dernier = None, time.time() + duree, time.time()
+    try:
+        while time.time() < fin:
+            w = struct.unpack_from("<I", m, 0)[0]
+            if lu is None:
+                lu = w
+            dispo = (w - lu) & 0xFFFFFFFF
+            if dispo > SON_N // 2:                  # the listener fell behind: 60 ms before now
+                lu, dispo = (w - 480) & 0xFFFFFFFF, 480
+            if dispo >= 320:
+                a, k = lu % SON_N, min(dispo, 4000)
+                out = m[8 + 2 * a: 8 + 2 * min(a + k, SON_N)] + (m[8: 8 + 2 * (a + k - SON_N)] if a + k > SON_N else b"")
+                sortie.write(out)
+                sortie.flush()
+                lu, dernier = (lu + k) & 0xFFFFFFFF, time.time()
+            elif time.time() - dernier > 2:         # no call: a little silence, to learn that the listener left
+                sortie.write(bytes(320))
+                sortie.flush()
+                dernier = time.time()
+            time.sleep(0.04)
+    except OSError:
+        pass
+    finally:
+        m.close()
+
+
+_micros = {}          # ring path -> [queue of samples (bytearray), time of the last block]
+
+
+def _micro_ecrire(chemin, pcm):
+    import struct
+    try:
+        m = _anneau(chemin)
+    except (OSError, ValueError):
+        return False
+    try:
+        w = struct.unpack_from("<I", m, 0)[0]
+        a, k = w % SON_N, len(pcm) // 2
+        un = min(k, SON_N - a)
+        m[8 + 2 * a: 8 + 2 * (a + un)] = pcm[: 2 * un]
+        if k > un:
+            m[8: 8 + 2 * (k - un)] = pcm[2 * un:]
+        struct.pack_into("<I", m, 0, (w + k) & 0xFFFFFFFF)
+    finally:
+        m.close()
+    return True
+
+
+def _micro_cadence(chemin):
+    """The queue of one ring, written 20 ms at a time at the pace of the voice port. The DSP only
+    reads 120 ms ahead in its uplink ring (calypso_vsp.c: beyond 960 samples it jumps to the last
+    60 ms), so a 250 ms block of the browser written at once lost three quarters of the voice."""
+    q = _micros[chemin]
+    t = time.monotonic()
+    while True:
+        with _son_verrou:
+            if len(q[0]) >= 320:
+                bloc = bytes(q[0][:320]); del q[0][:320]
+            elif time.monotonic() - q[1] > 3:           # the talker left
+                del _micros[chemin]
+                return
+            else:
+                bloc = None
+        if bloc is None:
+            time.sleep(0.01); t = time.monotonic()
+            continue
+        if not _micro_ecrire(chemin, bloc):
+            with _son_verrou:
+                _micros.pop(chemin, None)
+            return
+        t += 0.02
+        time.sleep(max(0.0, t - time.monotonic()))
+
+
+def micro(chemin, pcm):
+    """Samples of the microphone (raw s16le, 8 kHz) for the uplink ring, queued and written at the
+    pace of the voice port; at most 1 s waits (a browser tab that sent late is cut, not delayed)."""
+    pcm = pcm[: len(pcm) // 2 * 2][: 2 * 8000]
+    if not os.path.exists(chemin):
+        return False
+    with _son_verrou:
+        q = _micros.get(chemin)
+        if q is None:
+            q = _micros[chemin] = [bytearray(), time.monotonic()]
+            threading.Thread(target=_micro_cadence, args=(chemin,), daemon=True).start()
+        q[0].extend(pcm); q[1] = time.monotonic()
+        if len(q[0]) > 2 * 8000:
+            del q[0][: len(q[0]) - 2 * 4000]
+    return True
+
+
+def etat(qui, admin):
+    vivants = _l2()
+    with _verrou:
+        miens = sorted(n for n, p in _prises.items() if p["qui"] == qui)
+        d = {"actif": True, "admin": admin, "en_marche": len(vivants), "max": MAX_MS,
+             "miens": [{"n": n, "etat": _prises[n]["etat"], "vty": 4247 + 100 * (n - 1),
+                        "reste": max(0, int(DUREE - (time.time() - _prises[n]["t0"]))) if not admin else None} for n in miens]}
+    t, e = _echecs.get(qui, (0, ""))
+    d["echec"] = e if time.time() - t < 120 else ""
+    if admin:
+        d["libres"] = [n for n in SLOTS_ADMIN if n not in vivants and n not in _prises]
+        d["peut"] = bool(d["libres"])
+        return d
+    f = inscrire(qui)
+    d.update(nom=f.get("nom", ""), numero=f.get("numero", ""), imsi=f.get("imsi", ""), erreur=f.get("erreur"))
+    libres = [n for n in SLOTS_VISITEURS if n not in vivants and n not in _prises]
+    d["peut"] = not miens and bool(libres) and len(vivants) < MAX_MS and not f.get("erreur")
+    d["pourquoi"] = ("" if d["peut"] or miens else
+                     "%d mobiles tournent deja (%d au plus) : reessayer plus tard" % (len(vivants), MAX_MS)
+                     if len(vivants) >= MAX_MS or not libres else f.get("erreur") or "")
+    if any(m["etat"] == "en marche" for m in d["miens"]) and f.get("imsi"):
+        # what the mobile itself says: the cache of the MSC still holds the IMSI of the last run
+        port = port_de(qui)
+        d["inscrit"] = bool(port) and "normal service" in (moteur.vty(port, ["show ms"], 2.0) or "")
+    return d
+
+
+def commande(qui, admin, d):
+    a = d.get("action")
+    if a == "lancer":
+        with _verrou:
+            vivants = _l2()
+            if not admin and any(p["qui"] == qui for p in _prises.values()):
+                return {"erreur": "ton mobile tourne deja"}
+            if not admin and len(vivants) >= MAX_MS:
+                return {"erreur": "%d mobiles tournent deja (%d au plus) : reessayer plus tard" % (len(vivants), MAX_MS)}
+            libres = [n for n in (SLOTS_ADMIN if admin else SLOTS_VISITEURS) if n not in vivants and n not in _prises]
+            if not libres:
+                return {"erreur": "aucune instance libre"}
+            n = libres[0]
+            _prises[n] = {"qui": qui, "t0": time.time(), "etat": "demarrage"}
+            _echecs.pop(qui, None)
+            _garder()
+        threading.Thread(target=_demarrer, args=(n, qui, admin), daemon=True).start()
+        return {"ok": True, "n": n}
+    with _verrou:
+        miens = [n for n, p in _prises.items() if p["qui"] == qui]
+    if a == "arreter":
+        try:
+            n = int(d.get("n") or (miens[0] if miens else 0))
+        except (TypeError, ValueError):
+            n = 0
+        if n not in miens and not (admin and n in SLOTS_ADMIN + SLOTS_VISITEURS):
+            return {"erreur": "ce mobile n est pas le tien"}
+        _arreter(n)
+        return {"ok": True}
+    return {"erreur": "action inconnue"}

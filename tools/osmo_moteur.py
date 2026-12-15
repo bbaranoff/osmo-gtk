@@ -682,6 +682,10 @@ class Enregistreur:
         self.arfcn = arfcn or arfcn_du_banc
         self.cour = None
 
+    # [2026-12-15] THE LAST SLICE, per direction ("dl", "ul"): what osmo-web gives to download
+    # (/api/cfile) - the same bytes as the dd of the result, without a shell on the bench.
+    dernieres = {}
+
     def etat(self):
         c = self.cour
         if not c:
@@ -752,6 +756,7 @@ class Enregistreur:
             return
         horo = time.strftime("%Y%m%d%H%M%S")
         dl, ul = self._tranche(c["dl"], c["dl0"], "dl", horo), self._tranche(c["ul"], c["ul0"], "ul", horo)
+        Enregistreur.dernieres = {k: v for k, v in (("dl", dl), ("ul", ul)) if v}
         kc = self._kc(c)
         chif, clair = self._cmds(dl and dl["out"], kc, c)
         chif_ul, clair_ul = self._cmds(ul and ul["out"], kc, c)
@@ -763,7 +768,7 @@ class Enregistreur:
             "source": c["source"], "mode": c["m"], "timeslot": c["t"], "kcPresent": kc["present"], "kcAlgo": kc["algo"],
             "kc": kc["compact"], "kcFromCache": kc["cache"], "kcManual": kc["manual"],
             "cmdCiphered": chif, "cmdDeciphered": clair, "cmdUlCiphered": chif_ul, "cmdUlDeciphered": clair_ul,
-            "note": note,
+            "note": note, "dlUrl": "api/cfile?sens=dl&h=" + horo if dl else "", "dlUrlUl": "api/cfile?sens=ul&h=" + horo if ul else "",
             "hint": "1. extraire la tranche  2. decoder. DESCENDANT = ce que la BTS emet (SMS MT), MONTANT = ce que le mobile "
                     "emet (SMS MO). grgsm_decode ne demodule PAS le montant (il se cale sur FCCH/SCH, descendants) : pour "
                     "lire le MO, le GSMTAP du pont (udp/4729) donne la L2 deja decodee. L IQ est RECONSTRUITE a partir des "

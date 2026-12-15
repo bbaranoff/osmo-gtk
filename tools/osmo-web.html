@@ -26,7 +26,7 @@ section > header p { margin:2px 0 0; color:var(--douce); }
 .barre { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
 button.b, select, input { background:rgba(255,255,255,.55); color:var(--encre); border:1px solid var(--trait); border-radius:5px;
                           padding:5px 10px; font:inherit; }
-button.b { cursor:pointer; } button.b:hover { background:var(--survol); } button.b.on { background:rgba(224,106,0,.16); border-color:var(--accent); color:var(--accent); font-weight:bold; }
+button.b { cursor:pointer; } button.b:disabled { opacity:.38; cursor:not-allowed; filter:grayscale(1); } button.b:disabled:hover { background:rgba(255,255,255,.55); } button.b:hover { background:var(--survol); } button.b.on { background:rgba(224,106,0,.16); border-color:var(--accent); color:var(--accent); font-weight:bold; }
 .pousse { margin-left:auto; color:var(--douce); }
 .mono, pre, td, th { font-family:ui-monospace, "DejaVu Sans Mono", monospace; font-size:12px; }
 pre { background:var(--creux); border:1px solid var(--trait); border-radius:5px; padding:8px; margin:0; overflow:auto;
@@ -100,6 +100,11 @@ details.couche > summary { font-weight:bold; color:var(--accent); }
   <button data-p="coeur">Coeur de reseau</button>
   <h2>Telephone</h2>
   <button data-p="sms">Messager <span id="sms-nb"></span></button>
+  <div id="n-compte" style="display:none;margin-top:auto;padding-top:14px">
+    <h2>Compte</h2>
+    <div class="mono" id="n-qui" style="padding:2px 12px 6px;font-size:12px;word-break:break-all"></div>
+    <button id="n-sortir">Sign out</button>
+  </div>
 </nav>
 <main>
 
@@ -109,6 +114,10 @@ details.couche > summary { font-weight:bold; color:var(--accent); }
     <button class="b" id="e-go">Demarrer le banc</button>
     <button class="b" id="e-stop">Arreter le banc</button>
     <span class="mono" id="e-profil"></span><span class="pousse" id="e-note"></span>
+  </div>
+  <div id="e-ms" style="display:none;margin:8px 0;padding:10px 12px;border:1px solid var(--douce)">
+    <div class="barre"><b id="e-ms-titre">Mon mobile</b><span class="mono" id="e-ms-qui"></span><span class="pousse mono" id="e-ms-etat"></span></div>
+    <div class="barre" id="e-ms-boutons" style="margin-top:6px"></div>
   </div>
   <div class="cartes" id="e-etapes"></div>
   <div class="cartes" id="e-coeur"></div>
@@ -157,7 +166,7 @@ details.couche > summary { font-weight:bold; color:var(--accent); }
       <div class="carte"><b>Enregistrer l IQ</b>
         <div class="barre" style="margin:6px 0"><button class="b" id="t-rec">Enregistrer</button>
           <input id="t-kc" placeholder="Kc (vide : celui capte)" size="18"></div>
-        <div id="t-rec-etat" class="mono"></div><pre id="t-rec-cmd" style="margin-top:6px;display:none"></pre></div>
+        <div id="t-rec-etat" class="mono"></div><div id="t-rec-dl" class="barre" style="margin:6px 0;display:none"></div><pre id="t-rec-cmd" style="margin-top:6px;display:none"></pre></div>
     </div>
   </div>
 </section>
@@ -329,10 +338,103 @@ function etat() {
     $("e-coeur").replaceChildren(...d.coeur.map(c => carte(c.vivant, c.nom, c.proc + (c.vty ? "  ·  VTY " + c.vty : ""))));
     const s = $("e-sortie"), bas = s.scrollTop + s.clientHeight >= s.scrollHeight - 4;
     couleurs(s, d.banc.sortie); if (bas) s.scrollTop = s.scrollHeight;
-    $("e-go").disabled = $("e-stop").disabled = d.banc.en_cours || !d.root || d.lecture;
+    $("e-go").disabled = $("e-stop").disabled = d.banc.en_cours || !d.root || d.lecture || d.visiteur;
+    if (d.visiteur) txt($("e-note"), "visiteur : le banc et le coeur de reseau sont a l administrateur ; ton mobile, ton messager et l echo test sont a toi");
+    const bc = document.querySelector('nav button[data-p="coeur"]');      // the core network: the administrator only
+    if (bc) { bc.style.display = d.visiteur ? "none" : ""; if (bc.previousElementSibling && bc.previousElementSibling.tagName === "H2") bc.previousElementSibling.style.display = d.visiteur ? "none" : ""; }
     if (d.lecture) txt($("e-note"), "lecture seule : le banc se demarre et s arrete depuis sa machine");
   }).catch(() => txt($("e-note"), "osmo-web ne repond plus"));
 }
+// THE SOUND of the call of his mobile: the browser asks for the microphone (getUserMedia), which goes to the
+// uplink of the mobile (8 kHz, 250 ms at a time); what the mobile hears comes as one stream and is played.
+let son = null;
+async function sonActiver() {
+  if (son) return son;
+  // THE AUDIO CONTEXT FIRST, IN THE CLICK: created after the permission prompt it is no longer in the
+  // user's gesture and the browser leaves it suspended (the stream came, nothing was heard).
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const s = son = {ctx, flux: null, t: 0, fin: new AbortController(), oct: 0, niv: 0, micro: ""};
+  ctx.resume().catch(() => {});
+  ecouter(s);
+  // the microphone is optional: without one (or refused) the call is still heard
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error("ce navigateur ne donne pas le micro");
+    s.flux = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true}});   // the permission prompt
+  } catch (e) { s.micro = "pas de micro (" + (e.name || e.message || e) + ") : ecoute seule"; return s; }
+  if (son !== s) { s.flux.getTracks().forEach(t => t.stop()); return s; }
+  ctx.resume().catch(() => {});
+  const flux = s.flux, src = ctx.createMediaStreamSource(flux), pr = ctx.createScriptProcessor(2048, 1, 1), muet = ctx.createGain(); muet.gain.value = 0;
+  let acc = [], phase = 0; const pas = ctx.sampleRate / 8000;
+  pr.onaudioprocess = e => { const x = e.inputBuffer.getChannelData(0);
+    for (; phase < x.length; phase += pas) acc.push(Math.max(-1, Math.min(1, x[Math.floor(phase)])) * 32767 | 0);
+    phase -= x.length;
+    if (acc.length >= 2000) { const o = new Uint8Array(new Int16Array(acc).buffer); acc = []; let t = ""; for (let i = 0; i < o.length; i++) t += String.fromCharCode(o[i]);
+      api("api/son", {pcm: btoa(t)}).catch(() => {}); } };
+  src.connect(pr); pr.connect(muet); muet.connect(ctx.destination); s.pr = pr;
+  return s;
+}
+function ecouter(s) {
+  const ctx = s.ctx;
+  (async () => {
+    try {
+      const r = await fetch("api/son", {signal: s.fin.signal}); if (!r.ok) throw new Error((await r.json()).erreur || "pas de son");
+      const lec = r.body.getReader(); let reste = null;
+      for (;;) { const {value, done} = await lec.read(); if (done) break;
+        let o = value; if (reste) { const u = new Uint8Array(o.length + 1); u[0] = reste[0]; u.set(o, 1); o = u; reste = null; }
+        if (o.length & 1) { reste = o.slice(-1); o = o.subarray(0, o.length - 1); }
+        const n = o.length >> 1; if (!n) continue;
+        const dv = new DataView(o.buffer, o.byteOffset, 2 * n), buf = ctx.createBuffer(1, n, 8000), c = buf.getChannelData(0);
+        let pic = 0;
+        for (let i = 0; i < n; i++) { const v = dv.getInt16(2 * i, true); c[i] = v / 32768; if (v > pic) pic = v; else if (-v > pic) pic = -v; }
+        s.oct += 2 * n; s.niv = Math.max(pic, s.niv * 0.8);
+        if (ctx.state !== "running") ctx.resume().catch(() => {});
+        const p = ctx.createBufferSource(); p.buffer = buf; p.connect(ctx.destination);
+        if (s.t < ctx.currentTime + 0.05 || s.t > ctx.currentTime + 1.5) s.t = ctx.currentTime + 0.15;   // started, or drifted: 150 ms ahead
+        p.start(s.t); s.t += n / 8000; }
+    } catch (e) { if (son === s) txt($("e-ms-etat"), "son : " + (e.message || e)); }
+    if (son === s) sonCouper();
+  })();
+}
+async function sonCouper() { const s = son; son = null; sonDire(); if (!s) return; try { s.fin.abort(); if (s.pr) s.pr.disconnect(); if (s.flux) s.flux.getTracks().forEach(t => t.stop()); await s.ctx.close(); } catch (e) {} }
+// what the page receives and plays, said next to the buttons: one sees the sound before hearing it
+function sonDire() {
+  let e = $("e-son");
+  if (!e) { e = el("div", "mono"); e.id = "e-son"; e.style.cssText = "margin-top:6px;font-size:12px"; $("e-ms-boutons").after(e); }
+  const s = son;
+  txt(e, !s ? "" : "son : " + (s.ctx.state === "running" ? "lecture" : "navigateur en attente (clique dans la page)") + "  ·  recu " + Math.round(s.oct / 1024) + " ko"
+      + "  ·  niveau " + "#".repeat(Math.min(20, Math.round(20 * s.niv / 32768))).padEnd(20, ".") + (s.micro ? "  ·  " + s.micro : "  ·  micro " + (s.flux ? "ouvert" : "...")));
+}
+setInterval(sonDire, 500);
+// the visitor's number and mobile (behind the sign-in of c54x.org/web); the administrator's two instances
+function ms() {
+  api("api/ms").then(d => {
+    $("n-compte").style.display = d.actif ? "" : "none";       // behind the sign-in of c54x.org/web: who, and sign out
+    if (d.actif) txt($("n-qui"), d.admin ? "administrateur" : (d.nom || "visiteur") + (d.numero ? " · " + d.numero : ""));
+    $("e-ms").style.display = d.actif ? "" : "none"; if (!d.actif) return;
+    const B = (t, f) => { const b = el("button", "b", t); b.onclick = f; return b; }, agir = c => api("api/ms", c).then(r => { if (r.erreur) txt($("e-ms-etat"), r.erreur); else ms(); });
+    txt($("e-ms-titre"), d.admin ? "Mes mobiles (instances 2 et 3)" : "Mon mobile");
+    txt($("e-ms-qui"), d.admin ? "" : (d.nom ? d.nom + "  ·  " : "") + "numero " + (d.numero || "?") + "  ·  IMSI " + (d.imsi || "?"));
+    const lignes = d.miens.map(m => "instance " + m.n + " : " + m.etat + (m.reste != null ? ", encore " + Math.ceil(m.reste / 60) + " min" : ""));
+    txt($("e-ms-etat"), (lignes.join("  ·  ") || d.echec || d.pourquoi || "arrete") + (d.miens.length && !d.admin ? (d.inscrit ? "  ·  inscrit sur le reseau" : "  ·  pas encore inscrit sur le reseau") : "")
+                        + "  ·  " + d.en_marche + " mobile(s) en marche");
+    const b = d.miens.map(m => B("Arreter" + (d.admin ? " l instance " + m.n : " mon mobile"), () => agir({action:"arreter", n:m.n})));
+    if (d.peut) b.push(B(d.admin ? "Lancer un mobile" : "Lancer mon mobile", () => { txt($("e-ms-etat"), "demarrage..."); agir({action:"lancer"}); }));
+    // the echo test: his mobile calls 600 (the network repeats what it hears), with the sound in the page
+    if (d.admin) {      // the administrator: the sound of the phone of the bench (its calls are made in the messenger)
+      b.push(B(son ? "Couper le son" : "Activer le son du telephone du banc (micro + ecoute)", () => (son ? sonCouper() : sonActiver()).then(ms, e => txt($("e-ms-etat"), "son : " + (e.message || e)))));
+      b.push(B("Echo test (le banc appelle le 600)", () => sonActiver().then(() => api("api/appel", {action:"appeler", vers:"600"})).then(r => txt($("e-ms-etat"), r.erreur || "appel du 600 : parle, tu t entends en retour")).catch(e => txt($("e-ms-etat"), "son : " + (e.message || e)))));
+      b.push(B("Raccrocher", () => api("api/appel", {action:"raccrocher"}).then(() => ms())));
+    }
+    if (d.miens.some(m => m.etat === "en marche") && !d.admin) {
+      b.push(B(son ? "Couper le son" : "Activer le son (micro + ecoute)", () => (son ? sonCouper() : sonActiver()).then(ms)));
+      b.push(B("Echo test (appeler le 600)", () => sonActiver().then(() => api("api/appel", {action:"appeler", vers:"600"})).then(r => txt($("e-ms-etat"), r.erreur || "appel du 600 : parle, tu t entends en retour")).catch(e => txt($("e-ms-etat"), String(e.message || e)))));
+      b.push(B("Raccrocher", () => api("api/appel", {action:"raccrocher"}).then(() => ms())));
+    }
+    $("e-ms-boutons").replaceChildren(...b);
+  }).catch(() => {});
+}
+$("n-sortir").onclick = () => { sonCouper().then(() => { location.href = "_auth/signout"; }); };   // the Worker ends the session
+ms(); setInterval(ms, 5000);
 $("e-go").onclick = () => api("api/banc", {action:"demarrer"}).then(r => { if (r.erreur) txt($("e-note"), r.erreur); etat(); });
 $("e-stop").onclick = () => { if (confirm("Arreter le banc (osmo-all stop) ?")) api("api/banc", {action:"arreter"}).then(r => { if (r.erreur) txt($("e-note"), r.erreur); etat(); }); };
 setInterval(() => { if (page === "etat") etat(); }, 2000);
@@ -554,6 +656,12 @@ function recResultat(d) {
   txt($("t-rec-etat"), "tranche : " + ((d.bytes || 0) / 1e6).toFixed(1) + " Mo, " + (d.seconds || 0) + " s");
   const blocs = [["source", d.srcFile], ["Kc", d.kcPresent ? d.kc : "absent"], ["1. extraire", d.ddCmd], ["2. decoder, dechiffre", d.cmdDeciphered],
                  ["2. decoder, chiffre", d.cmdCiphered], ["montant : extraire", d.ddCmdUl], ["montant : decoder", d.cmdUlDeciphered]];
+  // the slice itself, to download: the server does the dd and sends the bytes
+  const liens = [["Telecharger le cfile (descendant, " + ((d.bytes || 0) / 1e6).toFixed(1) + " Mo)", d.dlUrl, d.path],
+                 ["Telecharger le cfile montant (" + ((d.bytesUl || 0) / 1e6).toFixed(1) + " Mo)", d.dlUrlUl, d.pathUl]].filter(l => l[1]);
+  $("t-rec-dl").style.display = liens.length ? "" : "none";
+  $("t-rec-dl").replaceChildren(...liens.map(l => { const a = document.createElement("a"); a.className = "b"; a.href = l[1];
+    a.download = (l[2] || "slice.cfile").split("/").pop(); a.textContent = l[0]; a.style.textDecoration = "none"; return a; }));
   $("t-rec-cmd").style.display = ""; txt($("t-rec-cmd"), blocs.filter(b => b[1]).map(b => "# " + b[0] + "\n" + b[1]).join("\n\n"));
 }
 </script>
