@@ -114,6 +114,7 @@ html.m .cartes { grid-template-columns:1fr 1fr; }
 html.m pre { font-size:11.5px; }
 html.m #e-sortie, html.m #m-texte, html.m #j-texte, html.m #c-sortie { flex:none !important; min-height:55vh !important; }
 html.m #s-corps { flex:none; grid-template-columns:1fr; grid-auto-rows:34vh; }
+html.m #s-corps.un { grid-auto-rows:max(320px, calc(100dvh - 330px)); }   /* one carrier: the whole height */
 html.m #t-corps, html.m #t-gauche { flex:none; }
 html.m #t-table { flex:none; height:48vh; } html.m #t-detail { flex:none; flex-direction:column; } html.m #t-detail > * { flex:none; max-height:36vh; min-height:60px; }
 html.m #t-cote { height:auto; flex-direction:column; } html.m #t-cote > .carte { flex:none; }
@@ -306,11 +307,22 @@ let page = "etat";
 
 // ── navigation: a page works only while it is shown ─────────────────────────
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
+  if (!b.dataset.p) return;
   page = b.dataset.p;
+  if (location.hash !== "#" + page) history.replaceState(null, "", "#" + page);   /* /web/#spectres: the site menu opens a section */
   document.querySelectorAll("nav button").forEach(x => x.classList.toggle("ici", x === b));
   document.querySelectorAll("section").forEach(s => s.classList.toggle("ici", s.id === "p-" + page));
   ({etat:etat, machine:machine, journaux:journal, coeur:coeurInit, trames:tramesInit, sms:sms}[page] || (() => {}))();
 });
+
+// the section named in the address (/web/#journaux, from the site menu « web console ▾ »)
+const allerHash = () => {
+  const p = location.hash.slice(1);
+  const b = p && document.querySelector('nav button[data-p="' + CSS.escape(p) + '"]');
+  if (b && b.style.display !== "none" && p !== page) b.click();
+};
+addEventListener("hashchange", allerHash);
+addEventListener("load", allerHash);
 
 // ── Messager: the SMS of the phone as conversations, one contact per number (read every 2 s on every page) ──
 let mgMessages = [], mgAvec = "", mgLus = {}, mgAjoutes = [], mgCle = "", mgMoi = "", mgPremier = true;
