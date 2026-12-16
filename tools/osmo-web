@@ -416,6 +416,27 @@ def journaux():
         return [], lambda *_: ("les journaux demandent les modules de osmo-gtk (%s)\n" % e, "")
 
 
+MS_JOURNAUX = (("l23", "mobile : osmocom-bb layer 2/3"), ("arm", "qemu : l'ARM du telephone (qosmo)"),
+               ("dsp", "c54x_exe : son DSP"))
+
+
+def journaux_ms(qui, tout):
+    """{N: {kind: path}} of the other instances' own logs (osmo-gtk-instances: LOGS/msN-l23|arm|dsp.log), those
+    this reader may read: all of them for the administrator (and without sign-in), else only his own mobile's.
+    Each start of an instance writes its logs anew (tee), so a visitor never reads the one who held it before."""
+    try:
+        fs = os.listdir(visiteurs.LOGS)
+    except OSError:
+        return {}
+    miens = None if tout else set(visiteurs.instances_de(qui) if qui else ())
+    r = {}
+    for f in fs:
+        m = re.fullmatch(r"ms(\d{1,2})-(l23|arm|dsp)\.log", f)
+        if m and (miens is None or int(m.group(1)) in miens):
+            r.setdefault(int(m.group(1)), {})[m.group(2)] = os.path.join(visiteurs.LOGS, f)
+    return r
+
+
 class Requete(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "osmo-web"
@@ -542,12 +563,27 @@ class Requete(BaseHTTPRequestHandler):
                 return self._json({"erreur": "numpy manque : sudo apt install python3-numpy"})
             self.server.spectres_vus = time.time()
             self._json({"sources": s.sources(), "psd": {k: s.psd(k) for k in ("dl", "ul")}})
-        elif u.path == "/api/journaux":
-            self._json([{"i": i, "groupe": g, "nom": n, "absent": a} for i, (g, n, _k, _c, a) in enumerate(journaux()[0])])
+        elif u.path == "/api/journaux":       # instance 1 (the bench), then the other instances: a first menu, then the log
+            qui, admin = self._qui()
+            L = [{"i": i, "inst": 1, "groupe": g, "nom": n, "absent": a} for i, (g, n, _k, _c, a) in enumerate(journaux()[0])]
+            for N, ks in sorted(journaux_ms(qui, admin or not ADMINS).items()):
+                tient = visiteurs.qui_tient(N)
+                g = "instance %d" % N + (" : %s" % tient if tient and (admin or not ADMINS) else " : ton mobile" if tient == qui and qui else "")
+                L += [{"i": "ms%d-%s" % (N, k), "inst": N, "groupe": g, "nom": d, "absent": ""} for k, d in MS_JOURNAUX if k in ks]
+            self._json(L)
         elif u.path == "/api/journal":
             S, lire = journaux()
+            i = q.get("i", "-1")
+            m = re.fullmatch(r"ms(\d{1,2})-(l23|arm|dsp)", i)
+            if m:                              # a log of another instance: only if this reader may read it
+                qui, admin = self._qui()
+                f = journaux_ms(qui, admin or not ADMINS).get(int(m.group(1)), {}).get(m.group(2))
+                if not f:
+                    return self._json({"erreur": "journal inconnu (l'instance n'est plus a toi, ou pas lancee)"}, 404)
+                txt, source = lire("file", f, 600)
+                return self._json({"texte": PAS_COULEUR.sub("", txt or ""), "source": source})
             try:
-                _g, _n, kind, cible, absent = S[int(q.get("i", "-1"))]
+                _g, _n, kind, cible, absent = S[int(i)]
             except (ValueError, IndexError):
                 return self._json({"erreur": "journal inconnu"}, 404)
             txt, source = lire(kind, cible, 600)

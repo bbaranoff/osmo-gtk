@@ -169,7 +169,7 @@ html.m .mg-outils { flex-wrap:wrap; } html.m .mg-smileys { font-size:20px; } htm
 
 <section id="p-journaux">
   <header><h2>Journaux</h2><p>les journaux de la chaine et des demons</p></header>
-  <div class="barre"><select id="j-choix"></select><button class="b" id="j-lire">Actualiser</button>
+  <div class="barre"><select id="j-inst" aria-label="instance"></select><select id="j-choix" aria-label="journal"></select><button class="b" id="j-lire">Actualiser</button>
     <label><input type="checkbox" id="j-suivre" checked> suivre</label><span class="pousse mono" id="j-source"></span></div>
   <pre id="j-texte"></pre>
 </section>
@@ -422,9 +422,12 @@ async function sonActiver() {
 }
 function ecouter(s) {
   const ctx = s.ctx;
-  (async () => {
+  (async () => {   // the stream ends when osmo-web restarts: it is asked again (every 2 s) while the sound stays on
+   for (;;) {
+    let fini = false;
     try {
-      const r = await fetch("api/son", {signal: s.fin.signal}); if (!r.ok) throw new Error((await r.json()).erreur || "pas de son");
+      const r = await fetch("api/son", {signal: s.fin.signal}); if (r.status >= 500) throw new TypeError("osmo-web redemarre");
+      if (!r.ok) { fini = true; throw new Error((await r.json().catch(() => ({}))).erreur || "pas de son"); }
       const lec = r.body.getReader(); let reste = null;
       for (;;) { const {value, done} = await lec.read(); if (done) break;
         let o = value; if (reste) { const u = new Uint8Array(o.length + 1); u[0] = reste[0]; u.set(o, 1); o = u; reste = null; }
@@ -438,8 +441,12 @@ function ecouter(s) {
         const p = ctx.createBufferSource(); p.buffer = buf; p.connect(ctx.destination);
         if (s.t < ctx.currentTime + 0.05 || s.t > ctx.currentTime + 1.5) s.t = ctx.currentTime + 0.15;   // started, or drifted: 150 ms ahead
         p.start(s.t); s.t += n / 8000; }
-    } catch (e) { if (son === s) txt($("e-ms-etat"), "son : " + (e.message || e)); }
-    if (son === s) sonCouper();
+    } catch (e) { if (son === s && (fini || e.name !== "TypeError")) { txt($("e-ms-etat"), "son : " + (e.message || e)); fini = true; } }
+    if (son !== s || s.fin.signal.aborted) return;
+    if (fini) return sonCouper();
+    await new Promise(r => setTimeout(r, 2000));
+    if (son !== s) return;
+   }
   })();
 }
 async function sonCouper() { const s = son; son = null; sonDire(); if (!s) return; try { s.fin.abort(); if (s.pr) s.pr.disconnect(); if (s.flux) s.flux.getTracks().forEach(t => t.stop()); await s.ctx.close(); } catch (e) {} }
@@ -492,22 +499,36 @@ etat();
 // ── Machine, Journaux ────────────────────────────────────────────────────────
 function machine() { txt($("m-texte"), "..."); api("api/infos").then(d => couleurs($("m-texte"), d.texte || d.erreur || "")); }
 $("m-lire").onclick = machine;
-let journauxLus = false;
-function journal() {
+// two menus: the instance (1, the bench; then the other phones that run: the administrator sees them all, a visitor
+// his own), then the log of that instance. The list is asked again on « Actualiser » and every 30 s.
+let journauxL = null, journauxT = 0;
+function journauxMenus() {
+  const l = journauxL || [], ji = $("j-inst"), jc = $("j-choix"), avant = ji.value, avantJ = jc.value;
+  const insts = [...new Set(l.map(j => j.inst))];
+  ji.replaceChildren(...insts.map(n => { const g = (l.find(j => j.inst === n && n !== 1) || {}).groupe;
+    const o = el("option", "", n === 1 ? "instance 1 : le banc" : g || "instance " + n); o.value = n; return o; }));
+  if (insts.map(String).includes(avant)) ji.value = avant;
+  ji.hidden = insts.length < 2;
+  const n = +ji.value || 1, groupes = {};
+  l.filter(j => j.inst === n).forEach(j => { const k = n === 1 ? j.groupe : "journaux";
+    (groupes[k] = groupes[k] || el("optgroup")).label = k; const o = el("option", "", j.nom); o.value = j.i; groupes[k].append(o); });
+  jc.replaceChildren(...Object.values(groupes));
+  if ([...jc.options].some(o => o.value === avantJ)) jc.value = avantJ;
+}
+function journal(relire) {
   const lire = () => { const i = $("j-choix").value; if (i === "") return;
     api("api/journal?i=" + i).then(d => { const p = $("j-texte"); couleurs(p, d.texte || d.erreur || ""); txt($("j-source"), d.source || "");
                                            if ($("j-suivre").checked) p.scrollTop = p.scrollHeight; }); };
-  if (journauxLus) return lire();
+  if (journauxL && relire !== true && Date.now() - journauxT < 30000) return lire();
   api("api/journaux").then(l => {
-    journauxLus = true;
-    const groupes = {};
-    l.forEach(j => { (groupes[j.groupe] = groupes[j.groupe] || el("optgroup")).label = j.groupe; const o = el("option", "", j.nom); o.value = j.i; groupes[j.groupe].append(o); });
-    $("j-choix").replaceChildren(...Object.values(groupes));
+    journauxL = l; journauxT = Date.now(); journauxMenus();
     if (!l.length) txt($("j-texte"), "aucun journal : les modules de osmo-gtk (GTK) manquent sur cette machine");
     lire();
   });
 }
-$("j-choix").onchange = $("j-lire").onclick = journal;
+$("j-inst").onchange = () => { journauxMenus(); journal(); };
+$("j-choix").onchange = () => journal();
+$("j-lire").onclick = () => journal(true);
 setInterval(() => { if (page === "journaux" && $("j-suivre").checked) journal(); }, 3000);
 
 // ── Coeur de reseau: the VTY ─────────────────────────────────────────────────

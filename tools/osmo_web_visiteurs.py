@@ -258,6 +258,18 @@ def _maison(f):
     return d
 
 
+def instances_de(qui):
+    """The instances this visitor holds (started or starting)."""
+    with _verrou:
+        return sorted(n for n, p in _prises.items() if p["qui"] == qui)
+
+
+def qui_tient(n):
+    """Who holds instance n (an address), or None."""
+    with _verrou:
+        return (_prises.get(n) or {}).get("qui")
+
+
 def port_de(qui):
     """The VTY of the mobile this visitor runs, or None."""
     with _verrou:
