@@ -496,6 +496,18 @@ class Requete(BaseHTTPRequestHandler):
                 return self._json({"erreur": "port VTY inconnu"}, 400)
             texte, fin = Terminal.de(port).depuis(pos, 10.0)
             self._json({"texte": texte, "pos": fin})
+        elif u.path == "/api/mobile-vty":    # c54x.org/telnet: what HIS mobile writes by itself (call answered, connected, SMS...)
+            qui, admin = self._qui()      # a VTY session kept open on his mobile, followed as /api/terminal does (waits up to 10 s)
+            port = visiteurs.port_de(qui) if (qui and not admin) else (port_mobile() if admin else None)
+            if not port:
+                return self._json({"erreur": "lance d abord ton mobile"}, 409)
+            try:
+                pos = int(parse_qs(u.query).get("pos", ["0"])[0])
+            except ValueError:
+                pos = 0
+            t = Terminal.de(port)
+            texte, fin = t.depuis(pos, 10.0)
+            self._json({"texte": texte, "pos": fin, "port": port})
         elif u.path == "/api/sms":
             qui, admin = self._qui()
             if qui and not admin:               # a visitor: HIS messenger, the SMS of his own mobile
