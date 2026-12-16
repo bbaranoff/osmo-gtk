@@ -172,6 +172,53 @@ def fil(envoye=None, vider=False):
         return list(FIL["messages"])
 
 
+# [2026-12-16] THE SIGN-UP MAIL OF c54x.org. The Cloudflare Worker in front of /web draws a visitor's password
+# and asks here for the mail (postfix on this VPS, signed by opendkim). Only this mail: the text is made here,
+# the caller gives the address and the password, nothing else, so a leaked key cannot make a relay of it.
+# The key is /etc/osmo-web/mail.key (root, 600), the same as the Worker's secret MAIL_KEY; the Worker drops
+# any X-Mail-Key a browser sends. At most MAIL_MAX mails a day, whatever the Worker's own limits.
+MAIL_CLE, MAIL_DE, MAIL_MAX = "/etc/osmo-web/mail.key", "noreply@c54x.org", 300
+MAIL_JOUR = {"j": "", "n": 0}
+MAIL_ADRESSE = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{}~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$")
+
+
+def mail_identifiants(cle, d):
+    import hmac
+    try:
+        with open(MAIL_CLE) as f:
+            bonne = f.read().strip()
+    except OSError:
+        return {"erreur": "pas de cle de mail sur ce serveur"}, 503
+    if not bonne or not hmac.compare_digest(cle.encode(), bonne.encode()):
+        return {"erreur": "refuse"}, 403
+    a, pw = str(d.get("to") or "").strip().lower(), str(d.get("password") or "")
+    if len(a) > 254 or not MAIL_ADRESSE.match(a) or not re.fullmatch(r"[a-z0-9]{8,40}", pw):
+        return {"erreur": "adresse ou mot de passe invalide"}, 400
+    jour = time.strftime("%Y-%m-%d")
+    if MAIL_JOUR["j"] != jour:
+        MAIL_JOUR.update(j=jour, n=0)
+    if MAIL_JOUR["n"] >= MAIL_MAX:
+        return {"erreur": "trop de mails aujourd hui"}, 429
+    from email.message import EmailMessage
+    from email.utils import formatdate, make_msgid
+    m = EmailMessage()
+    m["From"], m["To"], m["Subject"] = "c54x.org <%s>" % MAIL_DE, a, "Your login and password for c54x.org/web"
+    m["Date"], m["Message-ID"] = formatdate(localtime=False), make_msgid(domain="c54x.org")
+    m["Auto-Submitted"] = "auto-generated"
+    m.set_content("Your account on c54x.org/web (the bench in a browser):\n\n"
+                  "  login:    %s\n  password: %s\n\nSign in: https://c54x.org/web/_auth/\n\n"
+                  "The account is free, and so is the mobile station (MS) that comes with it.\n"
+                  "If you did not ask for it, ignore this mail: a password already in use keeps working.\n" % (a, pw))
+    try:
+        r = subprocess.run(["/usr/sbin/sendmail", "-t", "-oi", "-f", MAIL_DE], input=m.as_bytes(), capture_output=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return {"erreur": "sendmail : %s" % e}, 502
+    if r.returncode:
+        return {"erreur": "sendmail : %s" % r.stderr.decode(errors="replace")[:200]}, 502
+    MAIL_JOUR["n"] += 1
+    return {"ok": True}, 200
+
+
 class Terminal:
     """A VTY session kept open, as a telnet would: what the daemon writes by itself (the mobile says
     an SMS or a call has come in) is read as it comes, and kept for the browsers that follow it."""
@@ -547,6 +594,8 @@ class Requete(BaseHTTPRequestHandler):
         except ValueError:
             return self._json({"erreur": "JSON attendu"}, 400)
         u = urlparse(self.path).path
+        if u == "/api/mail-identifiants":   # c54x.org sign-up: the login and password of a visitor, by mail
+            return self._json(*mail_identifiants(self.headers.get("X-Mail-Key") or "", d))
         if u == "/api/son":                 # the microphone of the page, into the uplink of HIS mobile
             import base64
             qui, admin = self._qui()

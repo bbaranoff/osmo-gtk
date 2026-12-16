@@ -139,6 +139,7 @@ html.m .mg-outils { flex-wrap:wrap; } html.m .mg-smileys { font-size:20px; } htm
   <div id="n-compte" style="display:none;margin-top:auto;padding-top:14px">
     <h2>Compte</h2>
     <div class="mono" id="n-qui" style="padding:2px 12px 6px;font-size:12px;word-break:break-all"></div>
+    <button id="n-son" title="entendre les appels de ton mobile et leur parler (micro)">Son : off</button>
     <button id="n-sortir">Sign out</button>
   </div>
 </nav>
@@ -444,6 +445,7 @@ function ecouter(s) {
 async function sonCouper() { const s = son; son = null; sonDire(); if (!s) return; try { s.fin.abort(); if (s.pr) s.pr.disconnect(); if (s.flux) s.flux.getTracks().forEach(t => t.stop()); await s.ctx.close(); } catch (e) {} }
 // what the page receives and plays, said next to the buttons: one sees the sound before hearing it
 function sonDire() {
+  txt($("n-son"), son ? "Son : on" : "Son : off"); $("n-son").classList.toggle("ici", !!son);
   let e = $("e-son");
   if (!e) { e = el("div", "mono"); e.id = "e-son"; e.style.cssText = "margin-top:6px;font-size:12px"; $("e-ms-boutons").after(e); }
   const s = son;
@@ -479,6 +481,7 @@ function ms() {
     $("e-ms-boutons").replaceChildren(...b);
   }).catch(() => {});
 }
+$("n-son").onclick = () => (son ? sonCouper() : sonActiver()).then(() => { sonDire(); ms(); }, e => txt($("e-ms-etat"), "son : " + (e.message || e)));
 $("n-sortir").onclick = () => { sonCouper().then(() => { location.href = "_auth/signout"; }); };   // the Worker ends the session
 ms(); setInterval(ms, 5000);
 $("e-go").onclick = () => api("api/banc", {action:"demarrer"}).then(r => { if (r.erreur) txt($("e-note"), r.erreur); etat(); });
