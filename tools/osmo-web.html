@@ -16,14 +16,14 @@ html { height:100%; background:var(--fond); }
 body { position:absolute; inset:0; margin:0; background:var(--fond); color:var(--encre); font:14px/1.45 var(--mono); display:flex; }
 ::selection { background:var(--accent); color:var(--fond); }
 * { scrollbar-color:var(--vert) var(--creux); }
-nav { width:230px; flex:none; background:var(--panneau); border-right:2px solid var(--vert); padding:12px 0; overflow:auto; }
-nav h1 { font:400 40px/1 var(--titre); letter-spacing:1px; margin:0 16px 12px; color:var(--vert); }
-nav h2 { font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--bleu); margin:14px 16px 4px; }
-nav button, nav a { display:block; width:100%; text-align:left; background:none; border:0; color:var(--encre); padding:7px 16px;
+nav:not(#c3-nav) { width:230px; flex:none; background:var(--panneau); border-right:2px solid var(--vert); padding:12px 0; overflow:auto; }
+nav:not(#c3-nav) h1 { font:400 40px/1 var(--titre); letter-spacing:1px; margin:0 16px 12px; color:var(--vert); }
+nav:not(#c3-nav) h2 { font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--bleu); margin:14px 16px 4px; }
+nav:not(#c3-nav) button, nav:not(#c3-nav) a { display:block; width:100%; text-align:left; background:none; border:0; color:var(--encre); padding:7px 16px;
              font:inherit; cursor:pointer; text-decoration:none; }
-nav a::after { content:' \2192'; color:var(--accent); }
-nav button:hover, nav a:hover { background:var(--survol); }
-nav button.ici { background:var(--survol); box-shadow:inset 4px 0 var(--accent); color:var(--accent); font-weight:bold; }
+nav:not(#c3-nav) a::after { content:' \2192'; color:var(--accent); }
+nav:not(#c3-nav) button:hover, nav:not(#c3-nav) a:hover { background:var(--survol); }
+nav:not(#c3-nav) button.ici { background:var(--survol); box-shadow:inset 4px 0 var(--accent); color:var(--accent); font-weight:bold; }
 main { flex:1; min-width:0; display:flex; flex-direction:column; }
 section { display:none; flex:1; min-height:0; flex-direction:column; padding:14px 18px; gap:10px; }
 section.ici { display:flex; }
@@ -97,11 +97,11 @@ details.couche > summary { font-weight:bold; color:var(--accent); }
 /* the smartphone layout (html.m): set by the script below on a narrow screen, and always on m.c54x.org/web. The menu becomes
    a bar of tabs at the bottom, under the thumb; each page scrolls; everything is stacked in one column, with larger targets. */
 html.m body { flex-direction:column; }
-html.m nav { order:2; width:auto; display:flex; align-items:stretch; overflow-x:auto; padding:0; border-right:0; border-top:2px solid var(--vert); background:#031202; scrollbar-width:none; }
-html.m nav::-webkit-scrollbar { display:none; }
-html.m nav h1, html.m nav h2, html.m #n-qui { display:none; }
-html.m nav button, html.m nav a { width:auto; flex:none; padding:15px 14px calc(15px + env(safe-area-inset-bottom)); white-space:nowrap; font-size:15px; }
-html.m nav button.ici { box-shadow:inset 0 4px var(--accent); }
+html.m nav:not(#c3-nav) { order:2; width:auto; display:flex; align-items:stretch; overflow-x:auto; padding:0; border-right:0; border-top:2px solid var(--vert); background:#031202; scrollbar-width:none; }
+html.m nav:not(#c3-nav)::-webkit-scrollbar { display:none; }
+html.m nav:not(#c3-nav) h1, html.m nav:not(#c3-nav) h2, html.m #n-qui { display:none; }
+html.m nav:not(#c3-nav) button, html.m nav:not(#c3-nav) a { width:auto; flex:none; padding:15px 14px calc(15px + env(safe-area-inset-bottom)); white-space:nowrap; font-size:15px; }
+html.m nav:not(#c3-nav) button.ici { box-shadow:inset 0 4px var(--accent); }
 html.m #n-compte { margin:0 !important; padding:0 !important; }
 html.m main { order:1; min-height:0; }
 html.m section { padding:10px 10px 14px; overflow-y:auto; -webkit-overflow-scrolling:touch; }
@@ -252,7 +252,7 @@ if (/(^|\.)c54x\.org$/.test(location.hostname)) {
   document.getElementById("n-telnet").style.display = "";
   const nm = document.getElementById("n-m"); nm.style.display = "";
   if (surM) { nm.href = "https://c54x.org/web/?desk=1";   /* ?desk=1: a smartphone is otherwise sent back here */ nm.textContent = "Version bureau"; nm.title = "la console sur c54x.org"; }
-  const b = document.createElement("script"); b.src = "/c3-nav.js?v=180522ef99";   /* the band's md5 (talk/quarto/tools/nav.py): bumped with it */ document.head.appendChild(b);
+  const b = document.createElement("script"); b.src = "/c3-nav.js?v=b24596e310";   /* the band's md5 (talk/quarto/tools/nav.py): bumped with it */ document.head.appendChild(b);
 }
 const $ = id => document.getElementById(id);
 const api = (chemin, corps) => fetch(chemin, corps === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json"},
@@ -306,11 +306,11 @@ const el = (nom, classe, t) => { const e = document.createElement(nom); if (clas
 let page = "etat";
 
 // ── navigation: a page works only while it is shown ─────────────────────────
-document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
+document.querySelectorAll("nav:not(#c3-nav) button").forEach(b => b.onclick = () => {
   if (!b.dataset.p) return;
   page = b.dataset.p;
   if (location.hash !== "#" + page) history.replaceState(null, "", "#" + page);   /* /web/#spectres: the site menu opens a section */
-  document.querySelectorAll("nav button").forEach(x => x.classList.toggle("ici", x === b));
+  document.querySelectorAll("nav:not(#c3-nav) button").forEach(x => x.classList.toggle("ici", x === b));
   document.querySelectorAll("section").forEach(s => s.classList.toggle("ici", s.id === "p-" + page));
   ({etat:etat, machine:machine, journaux:journal, coeur:coeurInit, trames:tramesInit, sms:sms}[page] || (() => {}))();
 });
