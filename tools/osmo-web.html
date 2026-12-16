@@ -252,7 +252,7 @@ if (/(^|\.)c54x\.org$/.test(location.hostname)) {
   document.getElementById("n-telnet").style.display = "";
   const nm = document.getElementById("n-m"); nm.style.display = "";
   if (surM) { nm.href = "https://c54x.org/web/?desk=1";   /* ?desk=1: a smartphone is otherwise sent back here */ nm.textContent = "Version bureau"; nm.title = "la console sur c54x.org"; }
-  const b = document.createElement("script"); b.src = "/c3-nav.js?v=e49e94e754";   /* the band's md5 (talk/quarto/tools/nav.py): bumped with it */ document.head.appendChild(b);
+  const b = document.createElement("script"); b.src = "/c3-nav.js?v=ab09040f9a";   /* the band's md5 (talk/quarto/tools/nav.py): bumped with it */ document.head.appendChild(b);
 }
 const $ = id => document.getElementById(id);
 const api = (chemin, corps) => fetch(chemin, corps === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json"},
