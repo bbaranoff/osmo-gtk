@@ -125,6 +125,8 @@ def _hlr(f, ki=None):
     if ki:
         c.append("subscriber imsi %s update aud2g comp128v1 ki %s" % (f["imsi"], ki))
     moteur.vty(HLR, c, 4.0)
+    if ki:      # a new key: the VLR forgets him, else it authenticates him with the tuples of the old key
+        moteur.vty(MSC, ["subscriber imsi %s expire" % f["imsi"]], 3.0)     # (mismatching sres, LU reject 3, SIM invalid)
     return "IMSI: %s" % f["imsi"] in (moteur.vty(HLR, ["subscriber imsi %s show" % f["imsi"]], 3.0) or "")
 
 
