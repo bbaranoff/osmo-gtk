@@ -91,6 +91,8 @@ details.couche > summary { font-weight:bold; color:var(--accent); }
 #s-corps { flex:1; min-height:0; display:grid; grid-template-columns:1fr 1fr; gap:10px; }
 #s-corps > div { position:relative; min-height:0; background:var(--creux); border:2px solid var(--trait); }
 #s-corps canvas { position:absolute; inset:0; width:100%; height:100%; }
+#s-corps.un { grid-template-columns:1fr; } #s-corps > div[hidden] { display:none; }
+#s-quoi { display:inline-block; min-width:9.5em; text-align:center; color:var(--accent); font-weight:bold; }
 #c-sortie, #j-texte, #m-texte { flex:1; min-height:0; }
 /* the smartphone layout (html.m): set by the script below on a narrow screen, and always on m.c54x.org/web. The menu becomes
    a bar of tabs at the bottom, under the thumb; each page scrolls; everything is stacked in one column, with larger targets. */
@@ -177,8 +179,8 @@ html.m .mg-outils { flex-wrap:wrap; } html.m .mg-smileys { font-size:20px; } htm
 
 <section id="p-spectres">
   <header><h2>Spectres</h2><p>les deux porteuses de la cellule, prises sur la radio que grgsm ecoute (rtl_tcp)</p></header>
-  <div class="barre"><button class="b" id="s-eau">Waterfall</button><span class="pousse" id="s-etat"></span></div>
-  <div id="s-corps"><div><canvas id="s-dl"></canvas></div><div><canvas id="s-ul"></canvas></div></div>
+  <div class="barre"><button class="b" id="s-eau">Waterfall</button><button class="b" id="s-deux" hidden title="les deux waterfalls cote a cote">Les deux</button><button class="b" id="s-prec" hidden title="l autre porteuse (fleche gauche)">&#9664;</button><span id="s-quoi" hidden></span><button class="b" id="s-suiv" hidden title="l autre porteuse (fleche droite)">&#9654;</button><span class="pousse" id="s-etat"></span></div>
+  <div id="s-corps"><div id="s-cdl"><canvas id="s-dl"></canvas></div><div id="s-cul"><canvas id="s-ul"></canvas></div></div>
 </section>
 
 <section id="p-trames">
@@ -469,7 +471,7 @@ function ms() {
     if (d.actif) txt($("n-qui"), d.admin ? "administrateur" : (d.nom || "visiteur") + (d.numero ? " · " + d.numero : ""));
     $("e-ms").style.display = d.actif ? "" : "none"; if (!d.actif) return;
     const B = (t, f) => { const b = el("button", "b", t); b.onclick = f; return b; }, agir = c => api("api/ms", c).then(r => { if (r.erreur) txt($("e-ms-etat"), r.erreur); else ms(); });
-    txt($("e-ms-titre"), d.admin ? "Mes mobiles (1 : le banc ; 2 et 3)" : "Mon mobile");
+    txt($("e-ms-titre"), d.admin ? "Mon mobile (le telephone du banc)" : "Mon mobile");
     txt($("e-ms-qui"), d.admin ? "" : (d.nom ? d.nom + "  ·  " : "") + "numero " + (d.numero || "?") + "  ·  IMSI " + (d.imsi || "?"));
     const lignes = d.miens.map(m => "instance " + m.n + " : " + m.etat + (m.reste != null ? ", encore " + Math.ceil(m.reste / 60) + " min" : ""));
     txt($("e-ms-etat"), (lignes.join("  ·  ") || d.echec || d.pourquoi || "arrete") + (d.miens.length && !d.admin ? (d.inscrit ? "  ·  inscrit sur le reseau" : "  ·  pas encore inscrit sur le reseau") : "")
@@ -591,7 +593,25 @@ const TURBO = (() => { const p = [[.19,.07,.23],[.27,.45,.91],[.10,.84,.80],[.64
     o.push([0,1,2].map(j => Math.round(255 * (p[k][j] * (1 - f) + p[k+1][j] * f)))); } return o; })();
 const LIGNES = 220, DYN = 80, HAUT_DB = 40, eaux = {};
 let eau = false, sOccupe = false;
-$("s-eau").onclick = () => { eau = !eau; $("s-eau").classList.toggle("on", eau); };
+// the two curves side by side; with the waterfall, one carrier at a time over the whole width, chosen
+// with the arrows (buttons, or the arrow keys), or « Les deux » to keep both side by side
+let voie = "dl", deux = false;
+function sMise() {
+  const un = eau && !deux;
+  $("s-corps").classList.toggle("un", un);
+  $("s-cdl").hidden = un && voie !== "dl"; $("s-cul").hidden = un && voie !== "ul";
+  ["s-prec", "s-quoi", "s-suiv"].forEach(i => $(i).hidden = !un);
+  $("s-deux").hidden = !eau; $("s-deux").classList.toggle("on", deux);
+  txt($("s-quoi"), voie === "dl" ? "Descendant (BTS)" : "Montant (telephones)");
+}
+const sAutre = () => { voie = voie === "dl" ? "ul" : "dl"; sMise(); };
+$("s-eau").onclick = () => { eau = !eau; $("s-eau").classList.toggle("on", eau); sMise(); };
+$("s-deux").onclick = () => { deux = !deux; sMise(); };
+$("s-prec").onclick = $("s-suiv").onclick = sAutre;
+document.addEventListener("keydown", e => {
+  if (page !== "spectres" || !eau || deux || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+  if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); sAutre(); }
+});
 function spectre(id, j, titre) {
   const c = $("s-" + id), w = c.width = c.clientWidth, h = c.height = c.clientHeight, x = c.getContext("2d");
   x.fillStyle = "#000a00"; x.fillRect(0, 0, w, h);

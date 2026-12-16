@@ -27,8 +27,10 @@ RUN = os.environ.get("INTERFACE_RUN", "/tmp/interface")
 LOGS = os.environ.get("OSMO_ALL_DIR", "/tmp/osmo-all")
 CFG_BANC = os.environ.get("MOBILE_CFG") or "/root/.osmocom/bb/mobile.cfg"
 HLR, MSC = 4258, 4254
-SLOTS_VISITEURS, SLOTS_ADMIN = (4, 5, 6), (2, 3)
-MAX_MS = 4                      # a visitor starts his mobile only while fewer than this run
+SLOTS_VISITEURS, SLOTS_ADMIN = (4, 5, 6), ()   # the administrator: the bench's phone only (2026-12-16)
+MAX_MS = int(os.environ.get("OSMO_WEB_MAX_MS", "4"))   # phones at once, the bench's included (3 visitors); beyond, the
+                                # host (8 vCPU: QEMU + DSP ~0.9 core each, the bridge 0.7) falls behind real time
+                                # and the DSPs of the instances lose the cell (2026-12-16: bench + 3 instances, load 8)
 DUREE = 30 * 60                 # a visitor's mobile is stopped after that
 TMUX = "osmo-instances"
 
@@ -483,7 +485,9 @@ def etat(qui, admin):
     d["echec"] = e if time.time() - t < 120 else ""
     if admin:
         d["libres"] = [n for n in SLOTS_ADMIN if n not in vivants and n not in _prises]
-        d["peut"] = bool(d["libres"])
+        d["peut"] = bool(d["libres"]) and len(vivants) < MAX_MS
+        if d["libres"] and not d["peut"]:
+            d["pourquoi"] = "%d telephones tournent deja (%d au plus)" % (len(vivants), MAX_MS)
         return d
     f = inscrire(qui)
     d.update(nom=f.get("nom", ""), numero=f.get("numero", ""), imsi=f.get("imsi", ""), erreur=f.get("erreur"))
@@ -506,7 +510,7 @@ def commande(qui, admin, d):
             vivants = _l2()
             if not admin and any(p["qui"] == qui for p in _prises.values()):
                 return {"erreur": "ton mobile tourne deja"}
-            if not admin and len(vivants) >= MAX_MS:
+            if len(vivants) >= MAX_MS:
                 return {"erreur": "%d mobiles tournent deja (%d au plus) : reessayer plus tard" % (len(vivants), MAX_MS)}
             libres = [n for n in (SLOTS_ADMIN if admin else SLOTS_VISITEURS) if n not in vivants and n not in _prises]
             if not libres:
