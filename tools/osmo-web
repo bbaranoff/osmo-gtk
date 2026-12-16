@@ -219,19 +219,18 @@ def mail_identifiants(cle, d):
         "Did not ask for it? Ignore this message: a password already in use keeps working.\n\n-- c54x.org\n"
         % (a, pw, lien, a, pw, lien))
     e = _h.escape(a)
-    m.add_alternative("""<!doctype html><html><body style="margin:0;padding:24px;background:#001300;color:#ebedf0;font:15px/1.5 Menlo,Consolas,monospace">
-<div style="max-width:560px;margin:auto;border:2px solid #75b44b;padding:22px">
-<h1 style="margin:0 0 12px;color:#75b44b;font-size:26px">c54x.org</h1>
-<p>Bonjour,</p><p>Votre compte sur c54x.org (le banc GSM dans le navigateur) est pr&ecirc;t.</p>
-<table style="margin:14px 0;border-collapse:collapse"><tr><td style="color:#9fc9a8;padding:2px 14px 2px 0">identifiant</td><td>%s</td></tr>
-<tr><td style="color:#9fc9a8;padding:2px 14px 2px 0">mot de passe</td><td style="color:#ffbc40;font-size:18px">%s</td></tr></table>
-<p><a href="%s" style="display:inline-block;background:#75b44b;color:#001300;padding:9px 16px;font-weight:bold;text-decoration:none">se connecter</a></p>
-<p style="color:#9fc9a8;font-size:13px">Le compte est gratuit, et le t&eacute;l&eacute;phone &eacute;mul&eacute; (MS) qui va avec aussi.
+    m.add_alternative("""<!doctype html><html><body style="margin:0;padding:24px;font:15px/1.6 Arial,Helvetica,sans-serif;color:#222;background:#fff">
+<div style="max-width:560px">
+<p>Bonjour,</p>
+<p>Votre compte sur c54x.org (le banc GSM dans le navigateur) est pr&ecirc;t.</p>
+<p>Identifiant : <b>%s</b><br>Mot de passe : <b>%s</b></p>
+<p>Connexion : <a href="%s">%s</a></p>
+<p>Le compte est gratuit, et le t&eacute;l&eacute;phone &eacute;mul&eacute; (MS) qui va avec aussi.<br>
 Vous n'avez rien demand&eacute; ? Ignorez ce message : un mot de passe d&eacute;j&agrave; utilis&eacute; reste valable.</p>
-<hr style="border:0;border-top:1px solid #2f6a2c;margin:18px 0">
-<p style="color:#9fc9a8;font-size:13px">Your account on c54x.org is ready: login <b>%s</b>, password <b>%s</b>, sign in at <a href="%s" style="color:#75b44b">%s</a>.
-Free, with its emulated phone. Did not ask for it? Ignore this message.</p>
-</div></body></html>""" % (e, pw, lien, e, pw, lien, lien), subtype="html")
+<p style="color:#666">--<br>Hello, your account on c54x.org is ready. Login: <b>%s</b>, password: <b>%s</b>.
+Sign in at <a href="%s">%s</a>. Free, with its emulated phone. Did not ask for it? Ignore this message.</p>
+<p style="color:#666">c54x.org</p>
+</div></body></html>""" % (e, pw, lien, lien, e, pw, lien, lien), subtype="html")
     try:
         r = subprocess.run(["/usr/sbin/sendmail", "-t", "-oi", "-f", MAIL_DE], input=m.as_bytes(), capture_output=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired) as e:
