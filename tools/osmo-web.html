@@ -4,86 +4,120 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>osmo-web</title>
+<link rel="stylesheet" href="/fonts/fonts.css">
 <style>
-:root { --fond:#f4f6fa; --panneau:rgba(18,38,92,.06); --trait:rgba(18,38,92,.24); --encre:#000; --douce:#33405c; --vert:#1c8a3a;
-        --rouge:#c81e1e; --jaune:#e06a00; --bleu:#1f4fb0; --accent:#e06a00; --creux:rgba(18,38,92,.035); --survol:rgba(18,38,92,.11); }
-/* light theme: a washed-out navy, almost transparent, black text, orange (bold) for what matters */
+:root { --fond:#001300; --panneau:rgba(117,180,75,.07); --trait:#2f6a2c; --encre:#ebedf0; --douce:#9fc9a8; --vert:#75b44b;
+        --rouge:#ff4a3a; --jaune:#ffbc40; --bleu:#15ada3; --accent:#F28931; --creux:#000a00; --survol:rgba(117,180,75,.16);
+        --mono:Hack, "DejaVu Sans Mono", ui-monospace, monospace; --titre:"Jersey 10", Hack, "DejaVu Sans Mono", monospace; }
+/* the c3 theme of c54x.org (as /about, /telnet and the deck): dark green ground, green lines, orange for what matters,
+   Hack and Jersey 10, square corners. On c54x.org the band of the site (c3-nav.js) sits above; elsewhere there is none. */
 * { box-sizing:border-box; }
-html, body { height:100%; margin:0; }
-body { background:var(--fond); color:var(--encre); font:14px/1.45 system-ui, sans-serif; display:flex; }
-nav { width:210px; flex:none; background:var(--panneau); border-right:1px solid var(--trait); padding:12px 0; overflow:auto; }
-nav h1 { font-size:16px; margin:0 16px 12px; color:var(--accent); font-weight:bold; }
-nav h2 { font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--douce); margin:14px 16px 4px; }
-nav button { display:block; width:100%; text-align:left; background:none; border:0; color:var(--encre); padding:7px 16px;
-             font:inherit; cursor:pointer; }
-nav button:hover { background:var(--survol); }
+html { height:100%; background:var(--fond); }
+body { position:absolute; inset:0; margin:0; background:var(--fond); color:var(--encre); font:14px/1.45 var(--mono); display:flex; }
+::selection { background:var(--accent); color:var(--fond); }
+* { scrollbar-color:var(--vert) var(--creux); }
+nav { width:230px; flex:none; background:var(--panneau); border-right:2px solid var(--vert); padding:12px 0; overflow:auto; }
+nav h1 { font:400 40px/1 var(--titre); letter-spacing:1px; margin:0 16px 12px; color:var(--vert); }
+nav h2 { font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--bleu); margin:14px 16px 4px; }
+nav button, nav a { display:block; width:100%; text-align:left; background:none; border:0; color:var(--encre); padding:7px 16px;
+             font:inherit; cursor:pointer; text-decoration:none; }
+nav a::after { content:' \2192'; color:var(--accent); }
+nav button:hover, nav a:hover { background:var(--survol); }
 nav button.ici { background:var(--survol); box-shadow:inset 4px 0 var(--accent); color:var(--accent); font-weight:bold; }
 main { flex:1; min-width:0; display:flex; flex-direction:column; }
 section { display:none; flex:1; min-height:0; flex-direction:column; padding:14px 18px; gap:10px; }
 section.ici { display:flex; }
-section > header h2 { margin:0; font-size:18px; color:var(--accent); font-weight:bold; }
-section > header p { margin:2px 0 0; color:var(--douce); }
+section > header h2 { margin:0; font:400 34px/1 var(--titre); letter-spacing:1px; color:var(--vert); }
+section > header h2::after { content:''; display:block; width:90px; height:5px; margin-top:6px; background:var(--bleu); }
+section > header p { margin:6px 0 0; color:var(--douce); }
 .barre { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
-button.b, select, input { background:rgba(255,255,255,.55); color:var(--encre); border:1px solid var(--trait); border-radius:5px;
+button.b, select, input { background:#031202; color:var(--encre); border:2px solid var(--vert); border-radius:0;
                           padding:5px 10px; font:inherit; }
-button.b { cursor:pointer; } button.b:disabled { opacity:.38; cursor:not-allowed; filter:grayscale(1); } button.b:disabled:hover { background:rgba(255,255,255,.55); } button.b:hover { background:var(--survol); } button.b.on { background:rgba(224,106,0,.16); border-color:var(--accent); color:var(--accent); font-weight:bold; }
+button.b { cursor:pointer; color:var(--vert); font-weight:bold; } button.b:disabled { opacity:.38; cursor:not-allowed; filter:grayscale(1); } button.b:disabled:hover { background:#031202; color:var(--vert); } button.b:hover { background:var(--vert); color:var(--fond); } button.b.on { background:var(--accent); border-color:var(--accent); color:var(--fond); }
+input:focus, select:focus, textarea:focus { outline:2px solid var(--accent); outline-offset:0; } input::placeholder, textarea::placeholder { color:#5f8a66; } input[type=checkbox] { accent-color:var(--accent); }
 .pousse { margin-left:auto; color:var(--douce); }
-.mono, pre, td, th { font-family:ui-monospace, "DejaVu Sans Mono", monospace; font-size:12px; }
-pre { background:var(--creux); border:1px solid var(--trait); border-radius:5px; padding:8px; margin:0; overflow:auto;
+.mono, pre, td, th { font-family:var(--mono); font-size:12px; }
+pre { background:var(--creux); border:2px solid var(--trait); border-radius:0; padding:8px; color:#c9f0b8; margin:0; overflow:auto;
       white-space:pre-wrap; word-break:break-word; }
 .cartes { display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:8px; }
-.carte { background:var(--panneau); border:1px solid var(--trait); border-radius:6px; padding:8px 10px; }
-.carte b { display:block; } .carte span { color:var(--douce); font-size:12px; }
-.pt { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:6px; background:var(--rouge); }
-.pt.ok { background:var(--vert); }
+.carte { background:var(--panneau); border:2px solid var(--trait); border-radius:0; padding:8px 10px; }
+.carte b { display:block; color:var(--jaune); } .carte span { color:var(--douce); font-size:12px; }
+.pt { display:inline-block; width:10px; height:10px; margin-right:6px; background:var(--rouge); }
+.pt.ok { background:var(--vert); box-shadow:0 0 0 2px rgba(117,180,75,.3); }
 .erreur { color:var(--rouge); }
 /* Trames: the table takes the larger part, the decoding the rest */
 #t-legende { display:flex; flex-wrap:wrap; gap:4px 12px; font-size:11px; margin:2px 0 6px; }
 #t-legende span::before { content:'\25A0  '; }
-#mg { flex:1; min-height:0; display:flex; gap:14px; font-family:Tahoma, Verdana, "DejaVu Sans", sans-serif; font-size:12px; color:#1c2a44; }
-.mg-fen { display:flex; flex-direction:column; min-height:0; background:#eef3fb; border:1px solid #2b4f9e; border-radius:7px 7px 3px 3px; box-shadow:2px 3px 10px #0008; overflow:hidden; }
-#mg-liste { width:230px; } #mg-conv { flex:1; min-width:0; }
-.mg-titre { display:flex; justify-content:space-between; padding:5px 9px; color:#fff; font-weight:bold; background:linear-gradient(#4f86e0,#1f4fb0 55%,#2a5fc4); text-shadow:1px 1px 1px #0006; }
+#mg { flex:1; min-height:0; display:flex; gap:20px; padding:0 8px 8px 0; font-family:var(--mono); font-size:13px; color:var(--encre); }
+.mg-fen { display:flex; flex-direction:column; min-height:0; background:var(--creux); border:2px solid var(--vert); box-shadow:8px 8px 0 var(--accent); overflow:hidden; }
+#mg-liste { width:250px; } #mg-conv { flex:1; min-width:0; }
+.mg-titre { display:flex; justify-content:space-between; padding:5px 10px; color:var(--fond); font-weight:bold; background:var(--vert); }
 .mg-x { letter-spacing:3px; opacity:.85; }
-#mg-moi { padding:8px 10px; background:linear-gradient(#dfeaff,#c4d8fb); border-bottom:1px solid #9db6e6; font-weight:bold; }
-#mg-moi small { display:block; font-weight:normal; color:#4b5f86; }
-.mg-groupe { padding:5px 9px; font-weight:bold; color:#1f3f8a; }
-#mg-contacts { flex:1; overflow:auto; background:#fff; border-top:1px solid #c5d3ec; border-bottom:1px solid #c5d3ec; }
-.mg-contact { padding:5px 10px; cursor:pointer; display:flex; gap:7px; align-items:center; } .mg-contact:hover { background:#e4edff; } .mg-contact.ici { background:#cfe0ff; font-weight:bold; }
-.mg-contact i { width:10px; height:10px; border-radius:50%; background:radial-gradient(circle at 35% 30%,#b9f58c,#3aa516); border:1px solid #2c7d12; flex:none; }
-.mg-contact b { margin-left:auto; background:#f28a1c; color:#fff; border-radius:8px; padding:0 6px; font-size:11px; }
+#mg-moi { padding:8px 10px; background:var(--panneau); border-bottom:2px solid var(--trait); font-weight:bold; color:var(--jaune); }
+#mg-moi small { display:block; font-weight:normal; color:var(--douce); }
+.mg-groupe { padding:5px 10px; font-weight:bold; color:var(--bleu); }
+#mg-contacts { flex:1; overflow:auto; border-top:2px solid var(--trait); border-bottom:2px solid var(--trait); }
+.mg-contact { padding:5px 10px; cursor:pointer; display:flex; gap:7px; align-items:center; } .mg-contact:hover { background:var(--survol); } .mg-contact.ici { background:var(--survol); box-shadow:inset 4px 0 var(--accent); color:var(--accent); font-weight:bold; }
+.mg-contact i { width:10px; height:10px; background:var(--vert); flex:none; }
+.mg-contact b { margin-left:auto; background:var(--accent); color:var(--fond); padding:0 6px; font-size:11px; }
 .mg-pied { display:flex; gap:4px; padding:6px; } .mg-pied input { flex:1; min-width:0; }
-#mg input, #mg textarea { background:#fff; color:#1c2a44; border:1px solid #8ea6d8; border-radius:2px; padding:3px 5px; font:inherit; }
-#mg button { background:linear-gradient(#fdfdfd,#d5e1f7); color:#1c2a44; border:1px solid #6f8cc8; border-radius:3px; padding:3px 9px; font:inherit; cursor:pointer; } #mg button:hover { background:linear-gradient(#fff,#bfd3fb); }
-.mg-outils { display:flex; gap:6px; align-items:center; padding:5px 8px; background:linear-gradient(#e6eefc,#cfdcf5); border-bottom:1px solid #9db6e6; } #mg-etat { margin-left:auto; color:#4b5f86; }
-#mg-fil { flex:1; min-height:0; overflow:auto; background:#fff; margin:8px 8px 0; border:1px solid #9db6e6; padding:8px 10px; line-height:1.5; }
-.mg-qui { color:#7a7a7a; } .mg-qui.moi { color:#1f4fb0; } .mg-dit { margin:0 0 7px 12px; white-space:pre-wrap; word-break:break-word; } .mg-info { color:#8a8a8a; font-style:italic; margin:4px 0; }
-#mg-appel { margin:8px 8px 0; padding:7px 10px; border:1px solid #d9a441; background:linear-gradient(#fff6d8,#ffe7a3); border-radius:3px; font-weight:bold; }
-#mg-appel.sonne { animation:mg-clignote .8s steps(2) infinite; } @keyframes mg-clignote { 50% { background:#ffd24d; } }
-#mg-appel.actif { border-color:#3aa516; background:linear-gradient(#e9ffd9,#c6f2a8); }
-.mg-smileys { padding:4px 9px; font-size:16px; } .mg-smileys span { cursor:pointer; margin-right:4px; }
-.mg-saisie { display:flex; gap:8px; padding:0 8px 8px; } .mg-saisie textarea { flex:1; height:58px; resize:none; } .mg-saisie button { width:86px; font-weight:bold; }
+#mg input, #mg textarea { background:#031202; color:var(--encre); border:2px solid var(--vert); border-radius:0; padding:3px 6px; font:inherit; }
+#mg button { background:#031202; color:var(--vert); border:2px solid var(--vert); border-radius:0; padding:3px 9px; font:inherit; font-weight:bold; cursor:pointer; } #mg button:hover { background:var(--vert); color:var(--fond); }
+.mg-outils { display:flex; gap:6px; align-items:center; padding:6px 8px; background:var(--panneau); border-bottom:2px solid var(--trait); } #mg-etat { margin-left:auto; color:var(--douce); }
+#mg-fil { flex:1; min-height:0; overflow:auto; margin:8px 8px 0; border:2px solid var(--trait); padding:8px 10px; line-height:1.5; }
+.mg-qui { color:var(--douce); } .mg-qui.moi { color:var(--bleu); } .mg-dit { margin:0 0 7px 12px; white-space:pre-wrap; word-break:break-word; } .mg-info { color:#6f9a76; font-style:italic; margin:4px 0; }
+#mg-appel { margin:8px 8px 0; padding:7px 10px; border:2px solid var(--jaune); color:var(--jaune); font-weight:bold; }
+#mg-appel.sonne { animation:mg-clignote .8s steps(2) infinite; } @keyframes mg-clignote { 50% { background:var(--jaune); color:var(--fond); } }
+#mg-appel.actif { border-color:var(--vert); background:var(--vert); color:var(--fond); }
+.mg-smileys { padding:4px 9px; font-size:16px; color:var(--jaune); } .mg-smileys span { cursor:pointer; margin-right:4px; } .mg-smileys span:hover { color:var(--accent); }
+.mg-saisie { display:flex; gap:8px; padding:0 8px 8px; } .mg-saisie textarea { flex:1; height:58px; resize:none; } .mg-saisie button { width:96px; }
 @keyframes mg-wizz { 0%,100% { transform:translate(0,0); } 10% { transform:translate(-9px,5px); } 25% { transform:translate(8px,-6px); } 40% { transform:translate(-7px,-5px); } 55% { transform:translate(9px,6px); } 70% { transform:translate(-6px,4px); } 85% { transform:translate(5px,-4px); } }
 .mg-secoue { animation:mg-wizz .45s linear 2; }
 #t-corps { flex:1; min-height:0; display:flex; flex-direction:column; gap:8px; }   /* the frames over the whole width; cells and recorder under them */
 #t-gauche { flex:1; min-height:0; min-width:0; display:flex; flex-direction:column; gap:8px; }
-#t-table { flex:64; min-height:0; overflow:auto; border:1px solid var(--trait); border-radius:5px; background:var(--creux); }
+#t-table { flex:64; min-height:0; overflow:auto; border:2px solid var(--trait); background:var(--creux); }
 #t-detail { flex:36; min-height:0; display:flex; gap:8px; }
-#t-detail > * { flex:1 1 0; min-width:0; overflow:auto; border:1px solid var(--trait); border-radius:5px; background:var(--creux); padding:6px; margin:0; }
+#t-detail > * { flex:1 1 0; min-width:0; overflow:auto; border:2px solid var(--trait); background:var(--creux); padding:6px; margin:0; }
 #t-hex { white-space:pre; }
 #t-cote { flex:none; height:150px; display:flex; gap:8px; } #t-cote > .carte { flex:1 1 0; min-width:0; overflow:auto; }
 table { border-collapse:collapse; width:100%; }
-th { position:sticky; top:0; background:var(--panneau); text-align:left; padding:3px 6px; color:var(--douce); font-weight:normal; }
+th { position:sticky; top:0; background:#0a2408; text-align:left; padding:3px 6px; color:var(--douce); font-weight:normal; }
 td { padding:1px 6px; white-space:nowrap; }
-tr.ligne { cursor:pointer; } tr.ligne:hover { background:var(--survol); } tr.choisie { background:rgba(224,106,0,.22) !important; }
+tr.ligne { cursor:pointer; } tr.ligne:hover { background:var(--survol); } tr.choisie { background:rgba(242,137,49,.28) !important; }
 td.UL { color:var(--jaune); } td.DL { color:var(--bleu); }
 details { margin-left:12px; } summary { cursor:pointer; } .champ { margin-left:26px; } .champ i { color:var(--douce); font-style:normal; }
 details.couche > summary { font-weight:bold; color:var(--accent); }
 /* Spectres */
 #s-corps { flex:1; min-height:0; display:grid; grid-template-columns:1fr 1fr; gap:10px; }
-#s-corps > div { position:relative; min-height:0; background:var(--creux); border:1px solid var(--trait); border-radius:5px; }
+#s-corps > div { position:relative; min-height:0; background:var(--creux); border:2px solid var(--trait); }
 #s-corps canvas { position:absolute; inset:0; width:100%; height:100%; }
 #c-sortie, #j-texte, #m-texte { flex:1; min-height:0; }
+/* the smartphone layout (html.m): set by the script below on a narrow screen, and always on m.c54x.org/web. The menu becomes
+   a bar of tabs at the bottom, under the thumb; each page scrolls; everything is stacked in one column, with larger targets. */
+html.m body { flex-direction:column; }
+html.m nav { order:2; width:auto; display:flex; align-items:stretch; overflow-x:auto; padding:0; border-right:0; border-top:2px solid var(--vert); background:#031202; scrollbar-width:none; }
+html.m nav::-webkit-scrollbar { display:none; }
+html.m nav h1, html.m nav h2, html.m #n-qui { display:none; }
+html.m nav button, html.m nav a { width:auto; flex:none; padding:15px 14px calc(15px + env(safe-area-inset-bottom)); white-space:nowrap; font-size:15px; }
+html.m nav button.ici { box-shadow:inset 0 4px var(--accent); }
+html.m #n-compte { margin:0 !important; padding:0 !important; }
+html.m main { order:1; min-height:0; }
+html.m section { padding:10px 10px 14px; overflow-y:auto; -webkit-overflow-scrolling:touch; }
+html.m section > * { flex-shrink:0; }
+html.m section > header h2 { font-size:30px; } html.m section > header p { font-size:12px; }
+html.m button.b, html.m select, html.m input, html.m #mg button, html.m #mg input, html.m #mg textarea { padding:10px 12px; font-size:16px; }
+html.m .barre input:not([type=checkbox]), html.m .barre select { flex:1 1 100%; min-width:0; }
+html.m .pousse { margin-left:0; flex:1 1 100%; }
+html.m .cartes { grid-template-columns:1fr 1fr; }
+html.m pre { font-size:11.5px; }
+html.m #e-sortie, html.m #m-texte, html.m #j-texte, html.m #c-sortie { flex:none !important; min-height:55vh !important; }
+html.m #s-corps { flex:none; grid-template-columns:1fr; grid-auto-rows:34vh; }
+html.m #t-corps, html.m #t-gauche { flex:none; }
+html.m #t-table { flex:none; height:48vh; } html.m #t-detail { flex:none; flex-direction:column; } html.m #t-detail > * { flex:none; max-height:36vh; min-height:60px; }
+html.m #t-cote { height:auto; flex-direction:column; } html.m #t-cote > .carte { flex:none; }
+html.m #mg { flex:none; flex-direction:column; gap:16px; padding:0 8px 8px 0; font-size:14px; }
+html.m #mg > * { flex:none; } html.m #mg-liste { width:auto; max-height:34vh; } html.m #mg-conv { height:72vh; } html.m #mg-contacts { min-height:44px; }
+html.m .mg-outils { flex-wrap:wrap; } html.m .mg-smileys { font-size:20px; } html.m .mg-smileys span { margin-right:10px; }
 </style>
 </head>
 <body>
@@ -100,6 +134,8 @@ details.couche > summary { font-weight:bold; color:var(--accent); }
   <button data-p="coeur">Coeur de reseau</button>
   <h2>Telephone</h2>
   <button data-p="sms">Messager <span id="sms-nb"></span></button>
+  <a id="n-telnet" href="https://c54x.org/telnet/" style="display:none" title="le VTY de ton mobile, dans une page a part">Telnet</a>
+  <a id="n-m" href="https://m.c54x.org/web/" style="display:none" title="la meme console, mise en page pour un smartphone">Version mobile</a>
   <div id="n-compte" style="display:none;margin-top:auto;padding-top:14px">
     <h2>Compte</h2>
     <div class="mono" id="n-qui" style="padding:2px 12px 6px;font-size:12px;word-break:break-all"></div>
@@ -115,7 +151,7 @@ details.couche > summary { font-weight:bold; color:var(--accent); }
     <button class="b" id="e-stop">Arreter le banc</button>
     <span class="mono" id="e-profil"></span><span class="pousse" id="e-note"></span>
   </div>
-  <div id="e-ms" style="display:none;margin:8px 0;padding:10px 12px;border:1px solid var(--douce)">
+  <div id="e-ms" style="display:none;margin:8px 0;padding:10px 12px;border:2px solid var(--accent);box-shadow:6px 6px 0 var(--vert)">
     <div class="barre"><b id="e-ms-titre">Mon mobile</b><span class="mono" id="e-ms-qui"></span><span class="pousse mono" id="e-ms-etat"></span></div>
     <div class="barre" id="e-ms-boutons" style="margin-top:6px"></div>
   </div>
@@ -203,12 +239,22 @@ details.couche > summary { font-weight:bold; color:var(--accent); }
 </main>
 
 <script>
+// on c54x.org: the band of the site above the console, and the way to /telnet (the VTY of one's own mobile, a page of its own)
+const etroit = matchMedia("(max-width:760px)"), surM = /^m\./.test(location.hostname);
+const mobile = () => document.documentElement.classList.toggle("m", surM || etroit.matches);
+mobile(); etroit.addEventListener("change", mobile);
+if (/(^|\.)c54x\.org$/.test(location.hostname)) {
+  document.getElementById("n-telnet").style.display = "";
+  const nm = document.getElementById("n-m"); nm.style.display = "";
+  if (surM) { nm.href = "https://c54x.org/web/"; nm.textContent = "Version bureau"; nm.title = "la console sur c54x.org"; }
+  const b = document.createElement("script"); b.src = "/c3-nav.js?d=" + new Date().toISOString().slice(0, 10); document.head.appendChild(b);
+}
 const $ = id => document.getElementById(id);
 const api = (chemin, corps) => fetch(chemin, corps === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json"},
                                      body:JSON.stringify(corps)}).then(r => r.json());
 const txt = (el, t) => { el.textContent = t; return el; };
-const FAMILLES = {SI:["#3d5f8f","System Information"], PAG:["#5b6475","Paging"], RR:["#1f4fb0","RR / LAPDm"], MM:["#7a2fc0","MM"], CC:["#1c7a2e","CC (appel)"], SMS:["#9a6a00","SMS"], GPRS:["#0f7f72","GPRS"], LTE:["#0b6f9e","4G"], SCTP:["#5a607a","SCTP"], SS7:["#c05a00","SS7"], BSSAP:["#b0308c","BSSAP / DTAP"], MAP:["#c21d4a","MAP / GSUP"], VOIX:["#4f7d0a","MGCP / SIP / RTP"], GSM:["#000000","autre"]};
-const SENS = {UL:"#e06a00", DL:"#1f4fb0"};
+const FAMILLES = {SI:["#7fa6e0","System Information"], PAG:["#8a9a8a","Paging"], RR:["#15ada3","RR / LAPDm"], MM:["#c08cff","MM"], CC:["#75b44b","CC (appel)"], SMS:["#ffbc40","SMS"], GPRS:["#4fd6c4","GPRS"], LTE:["#5cc3f0","4G"], SCTP:["#a3aac4","SCTP"], SS7:["#F28931","SS7"], BSSAP:["#ff7ad0","BSSAP / DTAP"], MAP:["#ff6a6a","MAP / GSUP"], VOIX:["#b5d94a","MGCP / SIP / RTP"], GSM:["#ebedf0","autre"]};
+const SENS = {UL:"#F28931", DL:"#15ada3"};
 function famille(proto, info) {   // the same rule as osmo_gtk_style.famille
   const p = (proto || "").toUpperCase(), i = (info || "").toUpperCase(), a = (l, x) => l.some(m => x.includes(m));
   if (a(["LTE","NAS-EPS","S1AP","GTP","DIAMETER"], p)) return "LTE";
@@ -226,8 +272,8 @@ function famille(proto, info) {   // the same rule as osmo_gtk_style.famille
   if (i.includes("(RR)") || p.includes("LAPDM") || p === "RR" || p === "DTAP") return "RR";
   return "GSM";
 }
-const ANSI = ["#555b66","#c21d4a","#1c7a2e","#9a6a00","#1f4fb0","#7a2fc0","#0f7f72","#000000"], ANSI_VIF = ["#5a607a","#d0224f","#1f8a33","#b07a00","#2a5fd0","#8a3fd0","#128f80","#000000"];
-const BALISES = ["#1f4fb0","#1c7a2e","#9a6a00","#7a2fc0","#0f7f72","#c05a00","#b0308c","#0b6f9e","#4f7d0a","#c21d4a"], BALISE_FIXE = {jalon:"#e06a00", erreur:"#c21d4a", err:"#c21d4a", error:"#c21d4a", ok:"#1c7a2e", attention:"#c05a00", warn:"#c05a00"};
+const ANSI = ["#6f8a72","#ff4a3a","#75b44b","#ffbc40","#5c9cf0","#c08cff","#15ada3","#ebedf0"], ANSI_VIF = ["#9fc9a8","#ff7a6e","#a4e07a","#ffd76a","#8fbcff","#d8b4ff","#4fd6c4","#ffffff"];
+const BALISES = ["#5c9cf0","#75b44b","#ffbc40","#c08cff","#15ada3","#F28931","#ff7ad0","#5cc3f0","#b5d94a","#ff6a6a"], BALISE_FIXE = {jalon:"#F28931", erreur:"#ff4a3a", err:"#ff4a3a", error:"#ff4a3a", ok:"#75b44b", attention:"#ffbc40", warn:"#ffbc40"};
 function balises(frag, t) {   // our own marks in the logs, « [jalon] », « [bsp] », « [ul-dedie] »: one colour per name, always the same
   const re = /\[([A-Za-z][A-Za-z0-9_:+.-]{1,18})\]/g; let pos = 0, m;
   while ((m = re.exec(t))) {
@@ -273,7 +319,7 @@ function mgDessiner() {
   $("mg-contacts").replaceChildren(...nums.map(n => { const c = el("div", "mg-contact" + (n === mgAvec ? " ici" : "")); c.append(el("i"), el("span", "", n));
     if (nonLus(n) > 0) c.append(el("b", "", String(nonLus(n)))); c.onclick = () => { mgAvec = n; mgCle = ""; mgDessiner(); $("mg-texte").focus(); }; return c; }));
   const total = nums.reduce((a, n) => a + Math.max(0, nonLus(n)), 0);
-  txt($("sms-nb"), total ? "(" + total + ")" : ""); $("sms-nb").style.color = "#e06a00"; $("sms-nb").style.fontWeight = "bold";
+  txt($("sms-nb"), total ? "(" + total + ")" : ""); $("sms-nb").style.color = "#F28931"; $("sms-nb").style.fontWeight = "bold";
   $("mg-moi").replaceChildren(document.createTextNode("Telephone du banc" + (mgMoi ? " (" + mgMoi + ")" : "")), el("small", "", "connecte au reseau GSM du banc"));
   txt($("mg-avec"), mgAvec ? "Conversation avec " + mgAvec : "Conversation");
   const fil = mgMessages.filter(m => m.num === mgAvec), cle = mgAvec + "|" + fil.length;
@@ -522,9 +568,9 @@ let eau = false, sOccupe = false;
 $("s-eau").onclick = () => { eau = !eau; $("s-eau").classList.toggle("on", eau); };
 function spectre(id, j, titre) {
   const c = $("s-" + id), w = c.width = c.clientWidth, h = c.height = c.clientHeight, x = c.getContext("2d");
-  x.fillStyle = "#f4f6fa"; x.fillRect(0, 0, w, h);
+  x.fillStyle = "#000a00"; x.fillRect(0, 0, w, h);
   const hc = eau ? Math.round(h * .42) : h - 4, psd = j.psd;
-  x.strokeStyle = "rgba(18,38,92,.18)"; x.lineWidth = 1; x.beginPath();
+  x.strokeStyle = "rgba(117,180,75,.28)"; x.lineWidth = 1; x.beginPath();
   for (let i = 1; i < 4; i++) { x.moveTo(0, hc * i / 4 + .5); x.lineTo(w, hc * i / 4 + .5); }
   x.moveTo(w / 2 + .5, 0); x.lineTo(w / 2 + .5, hc); x.stroke();
   let note = j.error || "";
@@ -532,7 +578,7 @@ function spectre(id, j, titre) {
     // a fixed scale, the same for both carriers: a silent one lies at the bottom, instead of being
     // stretched up to the top as if it were a signal (the top only moves up for a stronger carrier)
     const haut = Math.max(HAUT_DB, Math.ceil(Math.max(...psd) / 10) * 10), bas = haut - DYN, n = psd.length;
-    x.strokeStyle = "#e06a00"; x.lineWidth = 1.5; x.beginPath();
+    x.strokeStyle = "#75b44b"; x.lineWidth = 1.5; x.beginPath();
     for (let px = 0; px < w; px++) { const a = Math.floor(px * n / w), b = Math.max(a + 1, Math.floor((px + 1) * n / w)); let v = -1e9;
       for (let k = a; k < b; k++) if (psd[k] > v) v = psd[k];
       x.lineTo(px, hc - 2 - (hc - 34) * Math.max(0, Math.min(1, (v - bas) / DYN))); }
@@ -547,8 +593,8 @@ function spectre(id, j, titre) {
     if (eau) x.drawImage(e, 0, hc + 2, w, h - hc - 2);
     note = "ARFCN " + j.arfcn + "  ·  " + j.mhz.toFixed(1) + " MHz  ·  ± " + (j.rate / 2000).toFixed(0) + " kHz  ·  " + bas.toFixed(0) + " a " + haut.toFixed(0) + " dB";
   }
-  x.fillStyle = "#000"; x.font = "bold 12px system-ui"; x.fillText(titre, 6, 14);
-  x.fillStyle = "#33405c"; x.font = "10.5px system-ui"; x.fillText(note, 6, 28);
+  x.fillStyle = "#F28931"; x.font = "bold 12px Hack, monospace"; x.fillText(titre, 6, 14);
+  x.fillStyle = "#9fc9a8"; x.font = "10.5px Hack, monospace"; x.fillText(note, 6, 28);
 }
 setInterval(() => {
   if (page !== "spectres" || sOccupe) return;

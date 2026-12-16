@@ -575,6 +575,24 @@ class Requete(BaseHTTPRequestHandler):
                 return self._json({"texte": "lecture seule : seules les commandes « show ... » passent\n"})
             r = moteur.vty(port, [cmd]) if cmd else ""
             self._json({"texte": r if r is not None else "VTY %d : pas de reponse (le demon tourne-t-il ?)\n" % port})
+        elif u == "/api/mobile-vty":
+            # [2026-12-16] c54x.org/telnet: a telnet to the VTY of the visitor's OWN mobile (his emulated phone,
+            # his alone - never the core network, which stays the administrator's). The administrator gets the
+            # bench's mobile. One command a request, as /api/vty does.
+            qui, admin = self._qui()
+            port = visiteurs.port_de(qui) if (qui and not admin) else port_mobile()
+            if not port:
+                return self._json({"texte": "", "erreur": "lance d abord ton mobile (Vue d ensemble)"}, 409)
+            if d.get("completer") is not None:      # the « ? » of the VTY: executes nothing
+                mots = moteur.vty_completer(port, str(d.get("completer"))[:400])
+                return self._json({"mots": mots or [], "erreur": None if mots is not None else "pas de reponse"})
+            cmd = re.sub(r"[\r\n\x00-\x1f]", " ", str(d.get("cmd") or "")).strip()[:400]
+            if LECTURE and not self._show(cmd):
+                return self._json({"texte": "lecture seule : seules les commandes « show ... » passent\n", "erreur": None})
+            if re.match(r"show\s+(run|start)", cmd):   # not the config: it holds the key of the SIM
+                return self._json({"texte": "cette commande n est pas ouverte ici\n", "erreur": None})
+            r = moteur.vty(port, [cmd]) if cmd else ""
+            self._json({"texte": r if r is not None else "le mobile ne repond pas (est-il lance ?)\n", "erreur": None})
         elif u == "/api/terminal":
             if self._coeur_refuse():
                 return
