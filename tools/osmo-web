@@ -383,15 +383,21 @@ def environnement():
     return e
 
 
-def banc(action):
-    """osmo-all <profile> / osmo-all stop, its output kept for the page."""
+def banc(action, a51=False):
+    """osmo-all <profile> / osmo-all stop, its output kept for the page. a51: this start ciphers (osmo-all a51: A5/1 and
+    authentication, set on the running MSC and BSC; the next start without it is back to A5/0)."""
     if LECTURE:
         return {"erreur": "cette instance est en lecture seule (--lecture)"}
     if os.geteuid() != 0:
         return {"erreur": "osmo-web ne tourne pas en root : sudo osmo-web"}
     if BANC["proc"] is not None and BANC["proc"].poll() is None:
         return {"erreur": "« %s » est deja en cours" % BANC["quoi"]}
+    if action == "arreter":     # the whole bench: the other phones (instances 2..6) first, then osmo-all stop
+        visiteurs.tout_arreter()  # (network, interface, pbx, the bench's phone)
     argv = ["osmo-all"] + (["stop"] if action == "arreter" else profil_ppa())
+    a51 = a51 and action != "arreter"
+    if "a51" in argv:            # the profile asks for it: osmo-all does it (an osmo-all that knows the word)
+        a51 = False
     try:
         p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              text=True, errors="replace", start_new_session=True, env=environnement())
@@ -402,7 +408,14 @@ def banc(action):
     def lire():
         for l in p.stdout:
             BANC["sortie"].append(PAS_COULEUR.sub("", l))
-        BANC["sortie"].append("[fin, code %s]\n" % p.wait())
+        c = p.wait()
+        BANC["sortie"].append("[fin, code %s]\n" % c)
+        if a51 and c == 0:      # as « osmo-all a51 » does, here so that an osmo-all without the word does it too
+            r = [moteur.vty(port, ["configure terminal", "network", *lignes, "end"], 3.0)
+                 for port, lignes in ((4254, ["encryption a5 1", "authentication required"]), (4242, ["encryption a5 1"]))]
+            ok = all(t is not None and "% " not in t for t in r)
+            BANC["sortie"].append("a51 : MSC et BSC en A5/1, authentification exigee\n" if ok else
+                                  "a51 : VTY du MSC (4254) ou du BSC (4242) injoignable : le reseau reste en A5/0\n")
     threading.Thread(target=lire, daemon=True).start()
     return {"ok": True}
 
@@ -764,7 +777,7 @@ class Requete(BaseHTTPRequestHandler):
         elif u == "/api/banc":
             if self._coeur_refuse():
                 return
-            self._json(banc(d.get("action")))
+            self._json(banc(d.get("action"), d.get("a51") is True))
         else:
             self._json({"erreur": "inconnu"}, 404)
 

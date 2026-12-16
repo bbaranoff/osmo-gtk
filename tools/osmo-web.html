@@ -149,6 +149,7 @@ html.m .mg-outils { flex-wrap:wrap; } html.m .mg-smileys { font-size:20px; } htm
   <header><h2>Vue d ensemble</h2><p>les etapes du telephone du banc, les demons du coeur de reseau</p></header>
   <div class="barre">
     <button class="b" id="e-go">Demarrer le banc</button>
+    <label title="osmo-all a51 : le reseau chiffre (A5/1, authentification) pour ce demarrage"><input type="checkbox" id="e-a51"> en A5/1</label>
     <button class="b" id="e-stop">Arreter le banc</button>
     <span class="mono" id="e-profil"></span><span class="pousse" id="e-note"></span>
   </div>
@@ -386,6 +387,7 @@ function etat() {
     const s = $("e-sortie"), bas = s.scrollTop + s.clientHeight >= s.scrollHeight - 4;
     couleurs(s, d.banc.sortie); if (bas) s.scrollTop = s.scrollHeight;
     $("e-go").disabled = $("e-stop").disabled = d.banc.en_cours || !d.root || d.lecture || d.visiteur;
+    $("e-a51").disabled = $("e-go").disabled; $("e-a51").parentElement.hidden = !!d.visiteur;
     if (d.visiteur) txt($("e-note"), "visiteur : le banc et le coeur de reseau sont a l administrateur ; ton mobile, ton messager et l echo test sont a toi");
     const bc = document.querySelector('nav button[data-p="coeur"]');      // the core network: the administrator only
     if (bc) { bc.style.display = d.visiteur ? "none" : ""; if (bc.previousElementSibling && bc.previousElementSibling.tagName === "H2") bc.previousElementSibling.style.display = d.visiteur ? "none" : ""; }
@@ -467,12 +469,12 @@ function ms() {
     if (d.actif) txt($("n-qui"), d.admin ? "administrateur" : (d.nom || "visiteur") + (d.numero ? " · " + d.numero : ""));
     $("e-ms").style.display = d.actif ? "" : "none"; if (!d.actif) return;
     const B = (t, f) => { const b = el("button", "b", t); b.onclick = f; return b; }, agir = c => api("api/ms", c).then(r => { if (r.erreur) txt($("e-ms-etat"), r.erreur); else ms(); });
-    txt($("e-ms-titre"), d.admin ? "Mes mobiles (instances 2 et 3)" : "Mon mobile");
+    txt($("e-ms-titre"), d.admin ? "Mes mobiles (1 : le banc ; 2 et 3)" : "Mon mobile");
     txt($("e-ms-qui"), d.admin ? "" : (d.nom ? d.nom + "  ·  " : "") + "numero " + (d.numero || "?") + "  ·  IMSI " + (d.imsi || "?"));
     const lignes = d.miens.map(m => "instance " + m.n + " : " + m.etat + (m.reste != null ? ", encore " + Math.ceil(m.reste / 60) + " min" : ""));
     txt($("e-ms-etat"), (lignes.join("  ·  ") || d.echec || d.pourquoi || "arrete") + (d.miens.length && !d.admin ? (d.inscrit ? "  ·  inscrit sur le reseau" : "  ·  pas encore inscrit sur le reseau") : "")
                         + "  ·  " + d.en_marche + " mobile(s) en marche");
-    const b = d.miens.map(m => B("Arreter" + (d.admin ? " l instance " + m.n : " mon mobile"), () => agir({action:"arreter", n:m.n})));
+    const b = d.miens.filter(m => !m.banc).map(m => B("Arreter" + (d.admin ? " l instance " + m.n : " mon mobile"), () => agir({action:"arreter", n:m.n})));
     if (d.peut) b.push(B(d.admin ? "Lancer un mobile" : "Lancer mon mobile", () => { txt($("e-ms-etat"), "demarrage..."); agir({action:"lancer"}); }));
     // the echo test: his mobile calls 600 (the network repeats what it hears), with the sound in the page
     if (d.admin) {      // the administrator: the sound of the phone of the bench (its calls are made in the messenger)
@@ -491,7 +493,7 @@ function ms() {
 $("n-son").onclick = () => (son ? sonCouper() : sonActiver()).then(() => { sonDire(); ms(); }, e => txt($("e-ms-etat"), "son : " + (e.message || e)));
 $("n-sortir").onclick = () => { sonCouper().then(() => { location.href = "_auth/signout"; }); };   // the Worker ends the session
 ms(); setInterval(ms, 5000);
-$("e-go").onclick = () => api("api/banc", {action:"demarrer"}).then(r => { if (r.erreur) txt($("e-note"), r.erreur); etat(); });
+$("e-go").onclick = () => api("api/banc", {action:"demarrer", a51:$("e-a51").checked}).then(r => { if (r.erreur) txt($("e-note"), r.erreur); etat(); });
 $("e-stop").onclick = () => { if (confirm("Arreter le banc (osmo-all stop) ?")) api("api/banc", {action:"arreter"}).then(r => { if (r.erreur) txt($("e-note"), r.erreur); etat(); }); };
 setInterval(() => { if (page === "etat") etat(); }, 2000);
 etat();

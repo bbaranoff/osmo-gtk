@@ -258,6 +258,14 @@ def _maison(f):
     return d
 
 
+def tout_arreter():
+    """« Arreter le banc » (the administrator): every other phone goes too, the visitors' and his own (2..6)."""
+    _instances("retirer", "tous", delai=30)
+    with _verrou:
+        _prises.clear()
+        _garder()
+
+
 def instances_de(qui):
     """The instances this visitor holds (started or starting)."""
     with _verrou:
@@ -466,6 +474,9 @@ def etat(qui, admin):
         d = {"actif": True, "admin": admin, "en_marche": len(vivants), "max": MAX_MS,
              "miens": [{"n": n, "etat": _prises[n]["etat"], "vty": 4247 + 100 * (n - 1),
                         "reste": max(0, int(DUREE - (time.time() - _prises[n]["t0"]))) if not admin else None} for n in miens]}
+    if admin:                   # instance 1, the bench's phone: his, made by « Demarrer le banc », stopped with it
+        d["miens"].insert(0, {"n": 1, "banc": True, "vty": 4247, "reste": None,
+                              "etat": "en marche" if 1 in vivants else "arrete (Demarrer le banc)"})
     t, e = _echecs.get(qui, (0, ""))
     d["echec"] = e if time.time() - t < 120 else ""
     if admin:
