@@ -97,6 +97,7 @@ details.couche > summary { font-weight:bold; color:var(--accent); }
 /* the smartphone layout (html.m): set by the script below on a narrow screen, and always on m.c54x.org/web. The menu becomes
    a bar of tabs at the bottom, under the thumb; each page scrolls; everything is stacked in one column, with larger targets. */
 html.m body { flex-direction:column; }
+html.ro #e-note { color:#FAB93E; font-weight:700; }
 html.m nav:not(#c3-nav) { order:2; width:auto; display:flex; align-items:stretch; overflow-x:auto; padding:0; border-right:0; border-top:2px solid var(--vert); background:#031202; scrollbar-width:none; }
 html.m nav:not(#c3-nav)::-webkit-scrollbar { display:none; }
 html.m nav:not(#c3-nav) h1, html.m nav:not(#c3-nav) h2, html.m #n-qui { display:none; }
@@ -406,6 +407,11 @@ function etat() {
     const bc = document.querySelector('nav button[data-p="coeur"]');      // the core network: the administrator only
     if (bc) { bc.style.display = d.visiteur ? "none" : ""; if (bc.previousElementSibling && bc.previousElementSibling.tagName === "H2") bc.previousElementSibling.style.display = d.visiteur ? "none" : ""; }
     if (d.lecture) txt($("e-note"), "lecture seule : le banc se demarre et s arrete depuis sa machine");
+    if (d.anonyme) {                     // the visitor without an account: everything to see, nothing to drive
+      txt($("e-note"), "visiteur sans compte : lecture seule (le banc, les journaux, les spectres, les trames). Pour ton propre mobile, ton numero et l echo test : sign in / sign up");
+      document.documentElement.classList.add("ro");
+      ["sms", "coeur"].forEach(k => { const b = document.querySelector('nav:not(#c3-nav) button[data-p="' + k + '"]'); if (b) b.style.display = "none"; });
+    }
   }).catch(() => txt($("e-note"), "osmo-web ne repond plus"));
 }
 // THE SOUND of the call of his mobile: the browser asks for the microphone (getUserMedia), which goes to the

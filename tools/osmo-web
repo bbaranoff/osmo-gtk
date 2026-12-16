@@ -469,6 +469,13 @@ class Requete(BaseHTTPRequestHandler):
                 return False
         return True
 
+    # [2026-12-16] the read-only visitor: behind the sign-in, a request with no address (the Worker lets through, without
+    # an account, only the reads below): it sees the bench, its logs, spectra and frames; it drives nothing
+    LIBRE = ("/", "/index.html", "/api/evenements", "/api/etat", "/api/spectres", "/api/journaux", "/api/journal", "/api/infos")
+
+    def _anonyme(self):
+        return bool(ADMINS) and not (self.headers.get("X-Auth-Email") or "").strip()
+
     def _visiteur(self):
         return bool(ADMINS) and (self.headers.get("X-Auth-Email") or "").strip().lower() not in ADMINS
 
@@ -533,6 +540,8 @@ class Requete(BaseHTTPRequestHandler):
             return
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        if self._anonyme() and u.path not in self.LIBRE:
+            return self._json({"erreur": "lecture seule : connecte-toi pour avoir ton mobile"}, 403)
         if u.path in ("/", "/index.html"):
             try:
                 with open(PAGE, "rb") as f:
@@ -568,6 +577,7 @@ class Requete(BaseHTTPRequestHandler):
         elif u.path == "/api/etat":
             e = etat_du_banc()
             e["visiteur"] = self._visiteur()
+            e["anonyme"] = self._anonyme()
             self._json(e)
         elif u.path == "/api/spectres":
             try:
@@ -665,6 +675,8 @@ class Requete(BaseHTTPRequestHandler):
         except ValueError:
             return self._json({"erreur": "JSON attendu"}, 400)
         u = urlparse(self.path).path
+        if self._anonyme() and u != "/api/mail-identifiants":     # (that one is the Worker's, checked by its key)
+            return self._json({"erreur": "lecture seule : connecte-toi pour piloter"}, 403)
         if u == "/api/mail-identifiants":   # c54x.org sign-up: the login and password of a visitor, by mail
             return self._json(*mail_identifiants(self.headers.get("X-Mail-Key") or "", d))
         if u == "/api/son":                 # the microphone of the page, into the uplink of HIS mobile
