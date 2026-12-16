@@ -246,7 +246,7 @@ mobile(); etroit.addEventListener("change", mobile);
 if (/(^|\.)c54x\.org$/.test(location.hostname)) {
   document.getElementById("n-telnet").style.display = "";
   const nm = document.getElementById("n-m"); nm.style.display = "";
-  if (surM) { nm.href = "https://c54x.org/web/"; nm.textContent = "Version bureau"; nm.title = "la console sur c54x.org"; }
+  if (surM) { nm.href = "https://c54x.org/web/?desk=1";   /* ?desk=1: a smartphone is otherwise sent back here */ nm.textContent = "Version bureau"; nm.title = "la console sur c54x.org"; }
   const b = document.createElement("script"); b.src = "/c3-nav.js?d=" + new Date().toISOString().slice(0, 10); document.head.appendChild(b);
 }
 const $ = id => document.getElementById(id);
