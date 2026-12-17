@@ -378,8 +378,9 @@ def anneaux(qui, admin):
     if admin:           # the phone of the bench; its microphone too, unless the voice of the host holds it
         if not os.path.exists("/dev/shm/calypso_pcm_dl"):
             return None
-        hote = subprocess.run(["pgrep", "-f", "vsp_audio|norf.py vsp| vsp$"], capture_output=True).returncode == 0
-        return ("/dev/shm/calypso_pcm_dl", None if hote else "/dev/shm/calypso_pcm_ul")
+        # [2026-12-17] the microphone of the page / the app ALWAYS: while it talks, the voice of the host
+        # (interface pont/vsp_audio.py) yields the uplink ring (it watches calypso_pcm_ul.web, touched below)
+        return ("/dev/shm/calypso_pcm_dl", "/dev/shm/calypso_pcm_ul")
     with _verrou:
         n = next((n for n, p in _prises.items() if p["qui"] == qui and p["etat"] == "en marche"), None)
     d = "/dev/shm/calypso%d" % n if n else ""
@@ -468,6 +469,12 @@ def _micro_cadence(chemin):
         if bloc is None:
             time.sleep(0.01); t = time.monotonic()
             continue
+        try:                    # « the page talks »: the host's voice (vsp_audio) leaves the ring to us
+            with open(chemin + ".web", "a"):
+                pass
+            os.utime(chemin + ".web")
+        except OSError:
+            pass
         if not _micro_ecrire(chemin, bloc):
             with _son_verrou:
                 _micros.pop(chemin, None)
