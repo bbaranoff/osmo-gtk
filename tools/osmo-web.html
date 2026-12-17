@@ -161,6 +161,13 @@ html.m .mg-outils { flex-wrap:wrap; } html.m .mg-smileys { font-size:20px; } htm
     <div class="barre"><b id="e-ms-titre">Mon mobile</b><span class="mono" id="e-ms-qui"></span><span class="pousse mono" id="e-ms-etat"></span></div>
     <div class="barre" id="e-ms-boutons" style="margin-top:6px"></div>
   </div>
+  <div id="e-qr" hidden style="margin:8px 0;padding:10px 12px;border:2px solid var(--vert)">
+    <div class="barre"><b>📱 Rejoindre le nœud depuis l'appli</b><button class="b" id="e-qr-voir">Afficher le QR code</button><span class="pousse mono" id="e-qr-etat"></span></div>
+    <div id="e-qr-corps" style="display:none;gap:16px;align-items:center;flex-wrap:wrap;margin-top:8px">
+      <div id="e-qr-img" style="width:200px;flex:none;background:#fff"></div>
+      <p style="margin:0;flex:1;min-width:220px">Scanne ce QR code avec l'appareil photo du téléphone (ou « Scanner le QR code de la console » dans l'appli) : l'appli Android <b>Network Monitor</b> s'ouvre connectée à ton compte c54x.org, sans rien saisir. Il ne sert qu'une fois et vaut 2 minutes ; ne le montre à personne d'autre.<br><a href="/apk/" style="color:var(--accent)">télécharger l'appli (APK)</a></p>
+    </div>
+  </div>
   <div class="cartes" id="e-etapes"></div>
   <div class="cartes" id="e-coeur"></div>
   <pre id="e-sortie" style="flex:1;min-height:0"></pre>
@@ -253,7 +260,7 @@ if (/(^|\.)c54x\.org$/.test(location.hostname)) {
   document.getElementById("n-telnet").style.display = "";
   const nm = document.getElementById("n-m"); nm.style.display = "";
   if (surM) { nm.href = "https://c54x.org/web/?desk=1";   /* ?desk=1: a smartphone is otherwise sent back here */ nm.textContent = "Version bureau"; nm.title = "la console sur c54x.org"; }
-  const b = document.createElement("script"); b.src = "/c3-nav.js?v=973639f479";   /* the band's md5 (talk/quarto/tools/nav.py): bumped with it */ document.head.appendChild(b);
+  const b = document.createElement("script"); b.src = "/c3-nav.js?v=75f6f1aef8";   /* the band's md5 (talk/quarto/tools/nav.py): bumped with it */ document.head.appendChild(b);
 }
 const $ = id => document.getElementById(id);
 const api = (chemin, corps) => fetch(chemin, corps === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json"},
@@ -487,7 +494,9 @@ function ms() {
   api("api/ms").then(d => {
     $("n-compte").style.display = d.actif ? "" : "none";       // behind the sign-in of c54x.org/web: who, and sign out
     if (d.actif) txt($("n-qui"), d.admin ? "administrateur" : (d.nom || "visiteur") + (d.numero ? " · " + d.numero : ""));
-    $("e-ms").style.display = d.actif ? "" : "none"; if (!d.actif) return;
+    $("e-ms").style.display = d.actif ? "" : "none";
+    $("e-qr").hidden = !(d.actif && /(^|\.)c54x\.org$/.test(location.hostname)); if (!d.actif && qrFin) qrCacher();      // signed in on c54x.org only
+    if (!d.actif) return;
     const B = (t, f) => { const b = el("button", "b", t); b.onclick = f; return b; }, agir = c => api("api/ms", c).then(r => { if (r.erreur) txt($("e-ms-etat"), r.erreur); else ms(); });
     txt($("e-ms-titre"), d.admin ? "Mon mobile (le telephone du banc)" : "Mon mobile");
     txt($("e-ms-qui"), d.admin ? "" : (d.nom ? d.nom + "  ·  " : "") + "numero " + (d.numero || "?") + "  ·  IMSI " + (d.imsi || "?"));
@@ -510,6 +519,27 @@ function ms() {
     $("e-ms-boutons").replaceChildren(...b);
   }).catch(() => {});
 }
+// the QR code that signs the app in as this user (the Worker: _auth/app/qr, a one-time jeton of 2 minutes)
+let qrFin = 0, qrTours = 0, qrMinuteur = null;
+function qrCacher(t) { clearInterval(qrMinuteur); qrMinuteur = null; qrFin = 0; $("e-qr-corps").style.display = "none"; $("e-qr-img").replaceChildren(); txt($("e-qr-voir"), "Afficher le QR code"); txt($("e-qr-etat"), t || ""); }
+function qrTirer() {
+  txt($("e-qr-etat"), "..."); qrFin = Infinity;              // Infinity: one on its way (« Masquer » meanwhile sets 0: dropped)
+  fetch("_auth/app/qr", {credentials:"same-origin", cache:"no-store"}).then(r => r.json()).then(d => {
+    if (qrFin !== Infinity) return;
+    if (!d.ok || !/^<svg[\s>]/.test(d.svg || "")) return qrCacher(d.error || "QR code indisponible");
+    $("e-qr-img").innerHTML = d.svg; $("e-qr-corps").style.display = "flex"; txt($("e-qr-voir"), "Masquer");
+    qrFin = d.expires; qrTours++;
+    if (!qrMinuteur) qrMinuteur = setInterval(qrCompter, 1000); qrCompter();
+  }).catch(() => { if (qrFin === Infinity) qrCacher("QR code indisponible"); });
+}
+function qrCompter() {
+  if (qrFin === Infinity) return;                       // a new one is on its way
+  const reste = Math.round((qrFin - Date.now()) / 1000);
+  if (reste > 10) return txt($("e-qr-etat"), "expire dans " + reste + " s");
+  if (qrTours < 5 && !document.hidden) return qrTirer();      // a new one before this one ends, 5 times (10 min)
+  qrCacher("QR code expiré : « Afficher le QR code » pour un nouveau");
+}
+$("e-qr-voir").onclick = () => { if (qrFin) return qrCacher(); qrTours = 0; qrTirer(); };
 $("n-son").onclick = () => (son ? sonCouper() : sonActiver()).then(() => { sonDire(); ms(); }, e => txt($("e-ms-etat"), "son : " + (e.message || e)));
 $("n-sortir").onclick = () => { sonCouper().then(() => { location.href = "_auth/signout"; }); };   // the Worker ends the session
 ms(); setInterval(ms, 5000);
