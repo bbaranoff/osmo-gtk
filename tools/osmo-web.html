@@ -398,7 +398,7 @@ function mgEnvoyer(texte) {
   txt($("mg-etat"), "envoi...");
   api("api/sms", {vers: mgAvec, texte}).then(d => { txt($("mg-etat"), d.erreur || "remis au telephone a " + new Date().toTimeString().slice(0, 5)); if (!d.erreur) { $("mg-texte").value = ""; mgCle = ""; sms(d); } });
 }
-setInterval(() => { if (!document.hidden) sms(); }, 2000); sms();
+setInterval(() => { if (!document.hidden) sms(); }, 6000); sms();   /* quota du Worker : pas plus vite */
 $("mg-envoyer").onclick = () => mgEnvoyer();
 $("mg-texte").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); mgEnvoyer(); } };
 $("mg-wizz").onclick = () => { mgSecouer(); mgEnvoyer("*** Wizz ! ***"); };
@@ -456,7 +456,7 @@ async function sonActiver() {
   pr.onaudioprocess = e => { const x = e.inputBuffer.getChannelData(0);
     for (; phase < x.length; phase += pas) acc.push(Math.max(-1, Math.min(1, x[Math.floor(phase)])) * 32767 | 0);
     phase -= x.length;
-    if (acc.length >= 2000) { const o = new Uint8Array(new Int16Array(acc).buffer); acc = []; let t = ""; for (let i = 0; i < o.length; i++) t += String.fromCharCode(o[i]);
+    if (acc.length >= 4000) {   /* 0,5 s par envoi : chaque requete passe par le Worker Cloudflare (quota) */ const o = new Uint8Array(new Int16Array(acc).buffer); acc = []; let t = ""; for (let i = 0; i < o.length; i++) t += String.fromCharCode(o[i]);
       api("api/son", {pcm: btoa(t)}).catch(() => {}); } };
   src.connect(pr); pr.connect(muet); muet.connect(ctx.destination); s.pr = pr;
   return s;
@@ -572,7 +572,7 @@ function qrCompter() {
 $("e-qr-voir").onclick = () => { if (qrFin) return qrCacher(); qrTours = 0; qrTirer(); };
 $("n-son").onclick = () => (son ? sonCouper() : sonActiver()).then(() => { sonDire(); ms(); }, e => txt($("e-ms-etat"), "son : " + (e.message || e)));
 $("n-sortir").onclick = () => { sonCouper().then(() => { location.href = "_auth/signout"; }); };   // the Worker ends the session
-ms(); setInterval(ms, 5000);
+ms(); setInterval(() => { if (!document.hidden) ms(); }, 15000);
 $("e-go").onclick = () => api("api/banc", {action:"demarrer", a51:$("e-a51").checked}).then(r => { if (r.erreur) txt($("e-note"), r.erreur); etat(); });
 $("e-stop").onclick = () => { if (confirm("Arreter le banc (osmo-all stop) ?")) api("api/banc", {action:"arreter"}).then(r => { if (r.erreur) txt($("e-note"), r.erreur); etat(); }); };
 // [2026-12-17] SMS binaire (admin, dans le Coeur de reseau) : envoi 8 bits ou texte GSM-7 via osmo-bienvenue
@@ -589,7 +589,7 @@ $("sb-go").onclick = () => {
     .then(r => txt($("sb-etat"), r.erreur ? ("erreur : " + r.erreur) : (r.message || "SMS envoye")))
     .catch(e => txt($("sb-etat"), "erreur : " + (e.message || e)));
 };
-setInterval(() => { if (page === "etat") etat(); }, 2000);
+setInterval(() => { if (page === "etat" && !document.hidden) etat(); }, 5000);
 etat();
 
 // ── Machine, Journaux ────────────────────────────────────────────────────────
@@ -625,7 +625,7 @@ function journal(relire) {
 $("j-inst").onchange = () => { journauxMenus(); journal(); };
 $("j-choix").onchange = () => journal();
 $("j-lire").onclick = () => journal(true);
-setInterval(() => { if (page === "journaux" && $("j-suivre").checked) journal(); }, 3000);
+setInterval(() => { if (page === "journaux" && $("j-suivre").checked && !document.hidden) journal(); }, 5000);
 
 // ── Coeur de reseau: the VTY ─────────────────────────────────────────────────
 function coeurInit() {
@@ -735,14 +735,14 @@ function spectre(id, j, titre) {
   x.fillStyle = "#9fc9a8"; x.font = "10.5px Hack, monospace"; x.fillText(note, 6, 28);
 }
 setInterval(() => {
-  if (page !== "spectres" || sOccupe) return;
+  if (page !== "spectres" || sOccupe || document.hidden) return;
   sOccupe = true;
   api("api/spectres").then(d => {
     if (d.erreur) return txt($("s-etat"), d.erreur);
     spectre("dl", d.psd.dl, "Descendant : ce que la BTS emet"); spectre("ul", d.psd.ul, "Montant : ce que les telephones emettent");
     txt($("s-etat"), ["dl", "ul"].filter(k => d.psd[k].psd).length + " porteuse(s) sur 2");
   }).catch(() => txt($("s-etat"), "osmo-web ne repond plus")).finally(() => sOccupe = false);
-}, 200);
+}, 1000);
 
 // ── Trames ───────────────────────────────────────────────────────────────────
 const MAX = 4000, attente = [];
