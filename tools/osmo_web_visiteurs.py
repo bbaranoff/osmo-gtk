@@ -525,8 +525,88 @@ def etat(qui, admin):
     return d
 
 
+def _relancer_banc_mobile():
+    """[2026-12-17] « Relancer mon mobile » (the administrator): the bench's phone (instance 1) again, WITHOUT the
+    bench. osmo-all runs it in the tmux session « osmo-all », one window per program; dspcon stays on its
+    socket, but the DSP must start again with the ARM (its frame count), so dspcon, then qosmocon
+    (respawn-window -k replays their commands; qosmocon waits for the DSP socket), then the mobile. The mobile's window closes by itself when
+    its layer 2 socket goes away: it is made again as osmo-all makes it (osmo-all fenetre: the bench's
+    CALYPSO_*/PULSE_*... taken from the bench's dspcon, wait for /tmp/osmocom_l2, mobile -c mobile-l1phy.cfg,
+    output appended to /tmp/osmo-all/mobile.log). The network, the bridge, the DSP and the visitors' phones
+    are not touched."""
+    def tm(*a):
+        return subprocess.run(["tmux", *a], capture_output=True, text=True, timeout=10, env=_env())
+    def c54x_banc():
+        r = subprocess.run(["pgrep", "-f", "c54x_exe --arm /tmp/calypso_dsp.sock"], capture_output=True, text=True)
+        return [int(x) for x in r.stdout.split()]
+    try:
+        # THE DSP TOO (tested 2026-12-17): with the old c54x_exe kept, the new ARM's RACH were dated at frame
+        # ~25 000 (the DSP's own count) while the BTS was at ~1.2 million: never answered, « attempting to update »
+        # for ever. dspcon first (its c54x_exe with it), then qosmocon waits for the new DSP socket.
+        vieux = c54x_banc()
+        p = tm("respawn-window", "-k", "-t", "osmo-all:dspcon")
+        if p.returncode != 0:
+            return {"erreur": "relance impossible : le banc tourne-t-il ? %s" % (p.stderr or p.stdout).strip()[-160:]}
+        time.sleep(2)
+        for pid in vieux:
+            if pid in c54x_banc():
+                try:
+                    os.kill(pid, 15)
+                except OSError:
+                    pass
+        for _ in range(60):
+            if "/tmp/calypso_dsp.sock" in subprocess.run(["ss", "-lxH"], capture_output=True, text=True).stdout:
+                break
+            time.sleep(0.5)
+        p = tm("respawn-window", "-k", "-t", "osmo-all:qosmocon")
+        if p.returncode != 0:
+            return {"erreur": "relance impossible (qosmocon) : %s" % (p.stderr or p.stdout).strip()[-160:]}
+        time.sleep(3)           # the old layer 2 socket closes before the mobile waits for the new one
+        tm("kill-window", "-t", "osmo-all:mobile")
+        tenv = []
+        for d in os.listdir("/proc"):           # the bench's dspcon (an instance's has « -s »)
+            if not d.isdigit():
+                continue
+            try:
+                with open("/proc/%s/cmdline" % d, "rb") as fh:
+                    c = fh.read().split(b"\0")
+                if os.path.basename(c[0]) != b"dspcon" or b"-s" in c:
+                    continue
+                with open("/proc/%s/environ" % d, "rb") as fh:
+                    for kv in fh.read().split(b"\0"):
+                        k = kv.split(b"=", 1)[0].decode("ascii", "replace")
+                        if re.match(r"^(CALYPSO_|PULSE_|PONT_|DSPCON_|MONTANT_|QOSMO|BANC_|VSP_)|^VOIX$", k):
+                            tenv += ["-e", kv.decode("utf-8", "replace")]
+                break
+            except OSError:
+                continue
+        cmd = ("for i in $(seq 600); do ss -lxH 2>/dev/null | grep -qw -- /tmp/osmocom_l2 && break; sleep 0.2; done; "
+               "sleep 1; mobile -c /tmp/osmo-all/mobile-l1phy.cfg; echo; echo \"[mobile termine] Entree pour fermer\"; read _")
+        p = tm("new-window", "-d", *tenv, "-t", "osmo-all:", "-n", "mobile", "bash -c '%s'" % cmd)
+        if p.returncode != 0:
+            return {"erreur": "mobile non relance : %s" % (p.stderr or p.stdout).strip()[-160:]}
+        tm("pipe-pane", "-t", "osmo-all:mobile", "cat >> /tmp/osmo-all/mobile.log")
+    except (OSError, subprocess.SubprocessError) as e:
+        return {"erreur": "relance impossible : %s" % e}
+    return {"ok": True, "info": "telephone du banc relance (DSP, ARM, mobile) : de retour sur la cellule dans une minute ou deux, le reseau continue"}
+
+
 def commande(qui, admin, d):
     a = d.get("action")
+    if a == "relancer":
+        try:
+            n = int(d.get("n") or 0)
+        except (TypeError, ValueError):
+            n = 0
+        if admin and n == 1:
+            return _relancer_banc_mobile()
+        with _verrou:
+            miens = [m for m, p in _prises.items() if p["qui"] == qui]
+        if n not in miens:
+            return {"erreur": "ce mobile n est pas le tien"}
+        # his own instance: stopped, then started again on the same slot, the bench untouched
+        _arreter(n)
+        return commande(qui, admin, {"action": "lancer"})
     if a == "lancer":
         with _verrou:
             vivants = _l2()

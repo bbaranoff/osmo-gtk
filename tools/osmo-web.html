@@ -260,7 +260,7 @@ if (/(^|\.)c54x\.org$/.test(location.hostname)) {
   document.getElementById("n-telnet").style.display = "";
   const nm = document.getElementById("n-m"); nm.style.display = "";
   if (surM) { nm.href = "https://c54x.org/web/?desk=1";   /* ?desk=1: a smartphone is otherwise sent back here */ nm.textContent = "Version bureau"; nm.title = "la console sur c54x.org"; }
-  const b = document.createElement("script"); b.src = "/c3-nav.js?v=ab82492f04";   /* the band's md5 (talk/quarto/tools/nav.py): bumped with it */ document.head.appendChild(b);
+  const b = document.createElement("script"); b.src = "/c3-nav.js?v=b28c61b6d0";   /* the band's md5 (talk/quarto/tools/nav.py): bumped with it */ document.head.appendChild(b);
 }
 const $ = id => document.getElementById(id);
 const api = (chemin, corps) => fetch(chemin, corps === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json"},
@@ -504,6 +504,9 @@ function ms() {
     txt($("e-ms-etat"), (lignes.join("  ·  ") || d.echec || d.pourquoi || "arrete") + (d.miens.length && !d.admin ? (d.inscrit ? "  ·  inscrit sur le reseau" : "  ·  pas encore inscrit sur le reseau") : "")
                         + "  ·  " + d.en_marche + " mobile(s) en marche");
     const b = d.miens.filter(m => !m.banc).map(m => B("Arreter" + (d.admin ? " l instance " + m.n : " mon mobile"), () => agir({action:"arreter", n:m.n})));
+    // [2026-12-17] relaunch his phone alone, the bench goes on (administrator: the bench's phone, instance 1)
+    d.miens.filter(m => m.banc ? m.etat === "en marche" : true).forEach(m => b.push(B(m.banc ? "Relancer mon mobile (le banc continue)" : "Relancer" + (d.admin ? " l instance " + m.n : " mon mobile"),
+      () => { txt($("e-ms-etat"), "relance..."); api("api/ms", {action:"relancer", n:m.n}).then(r => { txt($("e-ms-etat"), r.erreur || r.info || "relance..."); setTimeout(ms, 4000); }); })));
     if (d.peut) b.push(B(d.admin ? "Lancer un mobile" : "Lancer mon mobile", () => { txt($("e-ms-etat"), "demarrage..."); agir({action:"lancer"}); }));
     // the echo test: his mobile calls 600 (the network repeats what it hears), with the sound in the page
     if (d.admin) {      // the administrator: the sound of the phone of the bench (its calls are made in the messenger)
@@ -516,11 +519,26 @@ function ms() {
       b.push(B("Echo test (appeler le 600)", () => sonActiver().then(() => api("api/appel", {action:"appeler", vers:"600"})).then(r => txt($("e-ms-etat"), r.erreur || "appel du 600 : parle, tu t entends en retour")).catch(e => txt($("e-ms-etat"), String(e.message || e)))));
       b.push(B("Raccrocher", () => api("api/appel", {action:"raccrocher"}).then(() => ms())));
     }
+    // [2026-12-17] the « Lancer mon mobile » button tells its state: transparent stopped, green running and
+    // registered, red on error (a failed start, or running without the network)
+    {
+      const moi = d.admin ? d.miens.find(m => m.banc) : d.miens[0];
+      const marche = !!moi && moi.etat === "en marche", ok = marche && (d.admin || d.inscrit);
+      const erreur = !!d.echec || (marche && !d.admin && d.inscrit === false && (moi.reste == null || moi.reste < DUREE_MS - 90));
+      const t = b.find(x => /Lancer|Relancer mon mobile/.test(x.textContent)) || b[0];
+      if (t) {
+        t.style.background = erreur ? "#d32f2f" : ok ? "#2e7d32" : "transparent";
+        t.style.color = erreur || ok ? "#fff" : "";
+        t.style.borderColor = erreur ? "#d32f2f" : ok ? "#2e7d32" : "var(--accent)";
+        t.title = erreur ? "erreur : " + (d.echec || "pas inscrit sur le reseau") : ok ? "ton mobile tourne et il est inscrit" : marche ? "demarre, pas encore inscrit" : "arrete";
+      }
+    }
     $("e-ms-boutons").replaceChildren(...b);
   }).catch(() => {});
 }
 // the QR code that signs the app in as this user (the Worker: _auth/app/qr, a one-time jeton of 2 minutes)
 let qrFin = 0, qrTours = 0, qrMinuteur = null;
+const DUREE_MS = 1800;   // a visitor's mobile lasts DUREE s (osmo_web_visiteurs.py); « reste » counts it down
 function qrCacher(t) { clearInterval(qrMinuteur); qrMinuteur = null; qrFin = 0; $("e-qr-corps").style.display = "none"; $("e-qr-img").replaceChildren(); txt($("e-qr-voir"), "Afficher le QR code"); txt($("e-qr-etat"), t || ""); }
 function qrTirer() {
   txt($("e-qr-etat"), "..."); qrFin = Infinity;              // Infinity: one on its way (« Masquer » meanwhile sets 0: dropped)
