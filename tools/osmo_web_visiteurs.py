@@ -555,3 +555,178 @@ def commande(qui, admin, d):
         _arreter(n)
         return {"ok": True}
     return {"erreur": "action inconnue"}
+
+
+# ── THE TELEPHONE OF THE APP (2026-12-17): one sign-in, two accounts ─────────────────────────────────────
+# The app (network_monitoring, Android) signed in to c54x.org (QR code of the console, password, Google)
+# asks POST /web/api/sip with its session: osmo-web answers HIS SIP account, created the first time:
+#   {"ok": true, "msisdn": "180001", "sip_user": "180001", "sip_password": "...", "sip_domain": "sip.c54x.org",
+#    "sip_port": 5061, "sip_transport": "tls", "srtp": true}         (the contract of osmo-inscription, + srtp)
+# The number: node, 8, k (k of his card: 190001 is his emulated GSM mobile, 180001 his app); the administrator
+# k = 0. The accounts live in SIP_REG (root, 600); each creation rewrites SIP_PJSIP / SIP_EXT (included by
+# pjsip.conf / extensions.conf, see SIP_INCLURE) and reloads Asterisk.
+# OFF BY DEFAULT (OSMO_WEB_SIP=1 to open it): Asterisk must first listen in TLS with a real certificate
+# (transport SIP_TRANSPORT, see network_monitoring/README.md « Le téléphone de l'appli »). Off: 404, and the
+# app keeps its behaviour (no telephone on c54x.org).
+# The dialplan of these accounts: calls between them, to the GSM of the bench (N001XX) and to the visitors'
+# mobiles (N9XXXX) - NEVER to the trunk (a public number costs the node).
+SIP = os.environ.get("OSMO_WEB_SIP", "") == "1"
+SIP_REG = os.environ.get("OSMO_WEB_SIP_REG", "/var/lib/osmo-web/sip.json")
+SIP_HOTE = os.environ.get("OSMO_WEB_SIP_HOTE", "sip.c54x.org")
+SIP_PORT = int(os.environ.get("OSMO_WEB_SIP_PORT", "5061"))
+SIP_TRANSPORT = os.environ.get("OSMO_WEB_SIP_TRANSPORT", "transport-tls")      # the [section] of pjsip.conf
+SIP_AST = os.environ.get("OSMO_WEB_SIP_ASTERISK", "/etc/asterisk")
+SIP_PJSIP = "pjsip_c54x_tel.conf"
+SIP_EXT = "extensions_c54x_tel.conf"
+SIP_INCLURE = os.environ.get("OSMO_WEB_SIP_INCLURE", "1") == "1"   # add the #tryinclude lines if absent
+_sip_verrou = threading.Lock()
+
+
+def _sip_lire():
+    try:
+        with open(SIP_REG, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _sip_ecrire(r):
+    os.makedirs(os.path.dirname(SIP_REG), exist_ok=True)
+    tmp = SIP_REG + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(r, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, SIP_REG)
+
+
+def _sip_fichier(nom, texte):
+    """A file of Asterisk, readable by Asterisk only (it holds the passwords)."""
+    chemin = os.path.join(SIP_AST, nom)
+    tmp = chemin + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640)
+    with os.fdopen(fd, "w") as f:
+        f.write(texte)
+    try:
+        import grp
+        import pwd
+        os.chown(tmp, pwd.getpwnam("asterisk").pw_uid, grp.getgrnam("asterisk").gr_gid)
+    except (KeyError, OSError):
+        pass
+    os.replace(tmp, chemin)
+
+
+def _sip_inclure(fichier, ligne):
+    chemin = os.path.join(SIP_AST, fichier)
+    try:
+        with open(chemin) as f:
+            if ligne in f.read():
+                return
+        with open(chemin, "a") as f:
+            f.write("\n; the telephones of the app (c54x.org), written by osmo-web\n%s\n" % ligne)
+    except OSError:
+        pass
+
+
+def _sip_asterisk(r):
+    n = _noeud()
+    p = ["; %s - written by osmo-web (POST /api/sip), do not edit: one account per c54x.org user\n" % SIP_PJSIP]
+    for c in sorted(r.values(), key=lambda c: c["numero"]):
+        nom = re.sub(r'[<>"\r\n;\\]', "", c.get("nom") or "")[:40]
+        p.append("""
+[{u}]
+type=endpoint
+transport={t}
+context=c54x_tel
+message_context=c54x_tel_sms
+disallow=all
+allow=alaw,ulaw,gsm
+auth={u}
+aors={u}
+media_encryption=sdes
+direct_media=no
+rtp_symmetric=yes
+force_rport=yes
+rewrite_contact=yes
+allow_subscribe=no
+callerid="{nom}" <{u}>
+
+[{u}]
+type=auth
+auth_type=userpass
+username={u}
+password={pw}
+
+[{u}]
+type=aor
+max_contacts=2
+remove_existing=yes
+qualify_frequency=60
+""".format(u=c["numero"], t=SIP_TRANSPORT, nom=nom, pw=c["mdp"]))
+    _sip_fichier(SIP_PJSIP, "".join(p))
+    e = """; {f} - written by osmo-web (POST /api/sip), do not edit
+; The telephones of the app: {n}8XXXX. They call each other, the GSM of the bench ({n}001XX) and the
+; visitors' mobiles ({n}9XXXX); nothing else (no trunk: a public number costs the node).
+[c54x_tel]
+exten => _{n}8XXXX,1,Goto(c54x_tel_in,${{EXTEN}},1)
+exten => _{n}001XX,1,Goto(internal,${{EXTEN}},1)
+exten => _{n}9XXXX,1,Goto(internal,${{EXTEN}},1)
+exten => _X.,1,NoOp(=== c54x tel : ${{EXTEN}} refuse a ${{CALLERID(num)}} ===)
+ same => n,Hangup(21)
+
+[c54x_tel_in]
+exten => _{n}8XXXX,1,NoOp(=== c54x tel : appel vers ${{EXTEN}} ===)
+ same => n,Dial(PJSIP/${{EXTEN}},30)
+ same => n,Hangup()
+
+[c54x_tel_sms]
+exten => _{n}8XXXX,1,MessageSend(pjsip:${{EXTEN}},${{MESSAGE(from)}})
+ same => n,Hangup()
+exten => _X.,1,Hangup()
+
+; the rest of the node reaches them (more precise than its _X., so taken first)
+[internal]
+exten => _{n}8XXXX,1,Goto(c54x_tel_in,${{EXTEN}},1)
+
+[gsm_in]
+exten => _{n}8XXXX,1,Goto(c54x_tel_in,${{EXTEN}},1)
+""".format(f=SIP_EXT, n=n)
+    _sip_fichier(SIP_EXT, e)
+    if SIP_INCLURE:
+        _sip_inclure("pjsip.conf", "#tryinclude %s" % SIP_PJSIP)
+        _sip_inclure("extensions.conf", "#tryinclude %s" % SIP_EXT)
+    for cmd in ("module reload res_pjsip.so", "dialplan reload"):
+        try:
+            subprocess.run(["asterisk", "-rx", cmd], capture_output=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+
+def tel(qui, admin, nouveau=False):
+    """HIS SIP account (created the first time; nouveau: a new password). (dict, HTTP code)."""
+    if not SIP:
+        return {"ok": False, "erreur": "pas de telephone SIP sur ce noeud (OSMO_WEB_SIP)"}, 404
+    if not qui:
+        return {"ok": False, "erreur": "connecte-toi d abord"}, 401
+    if admin:
+        k, nom = 0, "admin"
+    else:
+        f = inscrire(qui)
+        if f.get("erreur") or not f.get("k"):
+            return {"ok": False, "erreur": f.get("erreur") or "pas de fiche"}, 503
+        k, nom = f["k"], f.get("nom", "")
+    with _sip_verrou:
+        r = _sip_lire()
+        c = r.get(qui)
+        change = c is None or nouveau
+        if c is None:
+            c = {"numero": "%d8%04d" % (_noeud(), k), "nom": nom[:80], "depuis": time.strftime("%Y-%m-%d %H:%M:%S")}
+        if change:
+            c["mdp"] = secrets.token_urlsafe(24)
+            r[qui] = c
+            _sip_ecrire(r)
+            try:
+                _sip_asterisk(r)
+            except OSError as e:
+                return {"ok": False, "erreur": "asterisk : %s" % e.strerror}, 500
+    return {"ok": True, "msisdn": c["numero"], "sip_user": c["numero"], "sip_password": c["mdp"],
+            "sip_domain": SIP_HOTE, "sip_port": SIP_PORT, "sip_transport": "tls", "srtp": True}, 200

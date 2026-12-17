@@ -690,6 +690,9 @@ class Requete(BaseHTTPRequestHandler):
             except ValueError:
                 return self._json({"erreur": "pcm attendu"}, 400)
             return self._json({"ok": visiteurs.micro(a[1], pcm)})
+        if u == "/api/sip":                 # the app: HIS SIP account, with the same sign-in (osmo_web_visiteurs.tel)
+            qui, admin = self._qui()
+            return self._json(*visiteurs.tel(qui, admin, bool(d.get("nouveau"))))
         if u in ("/api/ms", "/api/inscription"):
             qui, admin = self._qui()
             if not qui:
