@@ -238,6 +238,23 @@ def _arreter(n):
         _garder()
 
 
+def _a_la_main(n):
+    """[2026-12-17] Instance n runs a mobile the administrator started by hand
+    (« osmo-gtk-instances lancer n mobile »: mobile_instance<n>.cfg, not a visitor's mobile_visiteur<n>.cfg):
+    nobody holds it here, but the housekeeping leaves it alone (it used to stop it after 30 s)."""
+    for d in os.listdir("/proc"):
+        if not d.isdigit():
+            continue
+        try:
+            with open("/proc/%s/cmdline" % d, "rb") as fh:
+                c = fh.read().split(b"\0")
+        except OSError:
+            continue
+        if c and os.path.basename(c[0]) == b"mobile" and any(a.endswith(b"/mobile_instance%d.cfg" % n) for a in c[1:]):
+            return True
+    return False
+
+
 def _menage():
     """A visitor's mobile does not run for ever, and an instance of the visitors nobody holds is stopped."""
     while True:
@@ -245,7 +262,7 @@ def _menage():
         vivants = _l2()
         with _verrou:
             finis = [n for n, p in _prises.items() if n in SLOTS_VISITEURS and time.time() - p["t0"] > DUREE]
-            finis += [n for n in SLOTS_VISITEURS if n in vivants and n not in _prises]
+            finis += [n for n in SLOTS_VISITEURS if n in vivants and n not in _prises and not _a_la_main(n)]
         for n in finis:
             _arreter(n)
 
