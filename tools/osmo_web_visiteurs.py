@@ -32,7 +32,6 @@ MAX_MS = int(os.environ.get("OSMO_WEB_MAX_MS", "4"))   # phones at once, the ben
                                 # host (8 vCPU: QEMU + DSP ~0.9 core each, the bridge 0.7) falls behind real time
                                 # and the DSPs of the instances lose the cell (2026-12-16: bench + 3 instances, load 8)
 DUREE = 30 * 60                 # a visitor's mobile is stopped after that
-TMUX = "osmo-instances"
 
 _verrou = threading.RLock()
 _echecs = {}                    # address -> (time, text) of his last start that failed, shown for 2 minutes
@@ -220,10 +219,16 @@ def _demarrer(n, qui, admin):
     except OSError as e:
         return dire("echec : %s" % e)
     # HOME: his own, for his sms.txt (see _maison)
-    cmd = "env HOME=%s interface instance %d mobile -c %s 2>&1 | tee %s/ms%d-l23.log" % (_maison(f), n, cfg, LOGS, n)
-    subprocess.run(["tmux", "kill-window", "-t", "%s:ms%d-l23" % (TMUX, n)], capture_output=True, env=_env())
-    p = subprocess.run(["tmux", "new-window", "-d", "-t", TMUX, "-n", "ms%d-l23" % n, cmd], capture_output=True, text=True, env=_env())
-    dire("en marche" if p.returncode == 0 else "echec : tmux : " + p.stderr.strip()[-160:])
+    # through osmo-gtk-instances (detached, its output in LOGS/msN-l23.log, no tmux by default)
+    try:
+        e = _env()
+        e["INSTANCE_HOME"] = _maison(f)
+        p = subprocess.run(["osmo-gtk-instances", "changer", str(n), "mobile", "-c", cfg],
+                           capture_output=True, text=True, timeout=30, env=e)
+        ok, txt = p.returncode == 0, (p.stdout + p.stderr).strip()
+    except (OSError, subprocess.SubprocessError) as err:
+        ok, txt = False, str(err)
+    dire("en marche" if ok else "echec : " + txt[-160:])
 
 
 def _arreter(n):
