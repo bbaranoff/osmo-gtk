@@ -793,6 +793,45 @@ class Requete(BaseHTTPRequestHandler):
             if self._coeur_refuse():
                 return
             self._json(banc(d.get("action"), d.get("a51") is True))
+        elif u == "/api/sms-binaire":
+            # [2026-12-17] envoi d'un SMS binaire (8 bits, DCS 0x04, UDH port optionnel)
+            # ou d'un SMS texte GSM-7, par l'administrateur, via osmo-bienvenue. Reserve
+            # au coeur de reseau : un visiteur recoit 403 (_coeur_refuse).
+            if self._coeur_refuse():
+                return
+            if LECTURE:
+                return self._json({"erreur": "lecture seule"}, 400)
+            vers = re.sub(r"\D", "", str(d.get("vers") or ""))[:20]
+            if not vers:
+                return self._json({"erreur": "numero (MSISDN) attendu"}, 400)
+            argv = ["/usr/local/bin/osmo-bienvenue"]
+            if d.get("texte"):                   # mode texte GSM-7
+                texte = re.sub(r"[\r\n\x00-\x1f]", " ", str(d.get("hex") or "")).strip()[:160]
+                if not texte:
+                    return self._json({"erreur": "texte attendu"}, 400)
+                argv += ["--texte", vers, texte]
+            else:                                # mode binaire (hexa)
+                hexe = re.sub(r"[^0-9A-Fa-f]", "", str(d.get("hex") or ""))
+                if not hexe or len(hexe) % 2:
+                    return self._json({"erreur": "charge hexa invalide (longueur paire attendue)"}, 400)
+                port = d.get("port")
+                a_port = port not in (None, "", 0)
+                if len(hexe) // 2 + (7 if a_port else 0) > 140:
+                    return self._json({"erreur": "charge utile trop grande (max 140 octets, UDH compris)"}, 400)
+                argv += ["--binaire", vers, hexe]
+                if a_port:
+                    try:
+                        argv += ["--port", str(int(port))]
+                    except (TypeError, ValueError):
+                        return self._json({"erreur": "port invalide"}, 400)
+            try:
+                p = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20)
+                sortie = (p.stdout or b"").decode("utf-8", "replace").strip()
+            except (OSError, subprocess.TimeoutExpired) as e:
+                return self._json({"erreur": "osmo-bienvenue: %s" % e}, 500)
+            if p.returncode != 0:
+                return self._json({"erreur": sortie or "echec de l'envoi"}, 500)
+            self._json({"message": sortie or "SMS envoye"})
         else:
             self._json({"erreur": "inconnu"}, 404)
 

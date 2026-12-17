@@ -1,0 +1,23 @@
+[Unit]
+Description=osmo-bienvenue - SMS d'accueil et service du reseau c54x.org
+Documentation=https://c54x.org
+# Le demon lit le journal de l'osmo-msc et celui des SMS MO, et envoie les MT
+# via le socket de proto-smsc-daemon (smsc-start.sh). On demarre apres eux.
+After=network.target osmo-msc.service
+Wants=osmo-msc.service
+
+[Service]
+Type=simple
+# proto-smsc-sendmt, sms-encode-text, etc. sont dans /usr/bin ; le socket est
+# cree par smsc-start.sh. Le demon tourne en root (lecture de la base HLR,
+# ecriture dans /var/log/osmocom et /var/lib/osmo-bienvenue).
+ExecStart=/usr/local/bin/osmo-bienvenue
+Restart=on-failure
+RestartSec=5
+StateDirectory=osmo-bienvenue
+RuntimeMaxSec=infinity
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
