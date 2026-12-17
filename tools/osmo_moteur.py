@@ -789,6 +789,10 @@ RADIO_PORT = int(os.environ.get("RADIO_PORT", "1234"))
 RADIO_LOG = os.path.join(os.environ.get("INTERFACE_RUN", "/tmp/interface"), "radio.log")
 RADIO_FS = int(os.environ.get("GRGSM_RATE", "1000000"))
 FFT_NFFT, FFT_NSEG = 1024, 16
+# the uplink: phones transmit one timeslot in eight, and an instance of the air only part of the frames:
+# 16 segments (16 ms, 3.5 frames) often held no burst at all. It is read on 128 segments (130 ms,
+# 28 frames), and only the segments that hold a burst are averaged.
+FFT_NSEG_UL = 128
 FFT_TAU_S = 0.4                 # the average in TIME: a time constant, not a number of images
 FFT_MUET_S = 3.0
 
@@ -822,7 +826,7 @@ class _Ecoute(threading.Thread):
         self.sk = None
 
     def run(self):
-        garde = FFT_NFFT * FFT_NSEG * 2
+        garde = FFT_NFFT * max(FFT_NSEG, FFT_NSEG_UL) * 2
         try:
             self.sk = sk = socket.create_connection(("127.0.0.1", RADIO_PORT), 2)
             sk.settimeout(2)
@@ -921,7 +925,7 @@ class Spectres:
                 e.vivant = False            # a radio restarted meanwhile: the next call tunes again
                 self.moy.pop(ident, None)
                 return {"error": "la radio ne donne plus rien depuis %d s (le banc tourne-t-il ?)" % round(muet), "label": nom}
-            n = min(len(brut) // (2 * FFT_NFFT), FFT_NSEG)
+            n = min(len(brut) // (2 * FFT_NFFT), FFT_NSEG_UL if ident == "ul" else FFT_NSEG)
             if not n:
                 return {"error": "flux pas encore pret", "label": nom}
             fin = len(brut) - (len(brut) & 1)       # the buffer starts on an I: pairs are counted from its start
@@ -931,7 +935,13 @@ class Spectres:
             # 8-bit samples rest on 127 or 128, never on 127.5: a silent carrier (a phone that does not
             # transmit) would show that offset as a spike on the centre. The mean is taken out.
             iq = iq - iq.mean()
-            p = (np.abs(np.fft.fftshift(np.fft.fft(iq * self.fenetre, axis=1), axes=1)) ** 2).mean(axis=0)
+            ps = np.abs(np.fft.fftshift(np.fft.fft(iq * self.fenetre, axis=1), axes=1)) ** 2
+            if ident == "ul":
+                e = ps.sum(axis=1)                 # the segments with a burst stand far above the noise
+                avec = e > 8 * np.median(e)
+                p = ps[avec].mean(axis=0) if avec.any() else ps.mean(axis=0)
+            else:
+                p = ps.mean(axis=0)
             db = 10 * np.log10(p + 1e-12)
             now, avant = time.time(), self.moy.get(ident)
             if avant is not None and now - avant[1] <= 5 * FFT_TAU_S:   # in dB: the scale the eye reads
