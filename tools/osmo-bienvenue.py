@@ -261,20 +261,10 @@ def envoyer_binaire(msisdn, payload, dport=None, sport=None, imsi=None, sender=S
 
 # ── Textes ────────────────────────────────────────────────────────────────────
 def textes_accueil(msisdn, imsi):
-    num = msisdn or "(inconnu)"
-    return [
-        "1/4 c54x.org - reseau GSM experimental de recherche (A5/1). "
-        "Bienvenue ! Ton numero: %s. Usage de TEST uniquement." % num,
-
-        "2/4 Regles: aucune donnee sensible, pas d'abus, pas d'appels reels. "
-        "Trafic chiffre A5/1 (demontrable). Le reseau peut etre reinitialise a tout moment.",
-
-        "3/4 Commandes: *#100# = ton numero, *#101# = ton IMSI, "
-        "appel %s = test echo. SMS '1' ou 'AIDE' au %s = menu du service." % (ECHO_NUMBER, SERVICE_NUMBER),
-
-        "4/4 Support admin: envoie un SMS au %s. "
-        "Amuse-toi bien sur c54x.org !" % ADMIN_NUMBER,
-    ]
+    """UN seul SMS (4x plus court que les 4 d'avant, 2026-12-17)."""
+    num = msisdn or "?"
+    return ["c54x.org: reseau GSM de test (A5/1). Ton no %s. Rien de sensible. *#100# no, %s echo, SMS 1 au %s menu, support %s"
+            % (num, ECHO_NUMBER, SERVICE_NUMBER, ADMIN_NUMBER)]
 
 
 def texte_menu():
