@@ -338,6 +338,52 @@ def accueil_marque(imsi):
         _save_state(st)
 
 
+def attendre_fin_sms(imsi, depuis, delai=90.0):
+    """Attend que le MSC libere la transaction SMS vers cet IMSI (« Freeing transaction »).
+    Un SMS a la fois par abonne : plusieurs en vol sur la meme connexion = SAPI 3 rejete,
+    et sur le banc (plus lent que le temps reel) un SMS prend 5 a 20 s."""
+    fin = time.time() + delai
+    cle = "trans(SMS IMSI-%s" % imsi
+    pos = depuis
+    while time.time() < fin:
+        try:
+            with open(MSC_LOG, "rb") as f:
+                f.seek(0, 2)
+                if f.tell() < pos:
+                    pos = 0
+                f.seek(pos)
+                bloc = f.read()
+                pos = f.tell()
+        except OSError:
+            bloc = b""
+        for l in bloc.decode("utf-8", "replace").splitlines():
+            if cle in l and "Freeing transaction" in l:
+                return True
+        time.sleep(1.0)
+    return False
+
+
+def _taille_msc_log():
+    try:
+        return os.path.getsize(MSC_LOG)
+    except OSError:
+        return 0
+
+
+def envoyer_suite(imsi, textes, sender=SERVICE_NUMBER):
+    """Envoie les SMS un par un, chacun apres la fin du precedent."""
+    ok_tout = True
+    for t in textes:
+        avant = _taille_msc_log()
+        if not envoyer_texte(imsi=imsi, texte=t, sender=sender):
+            ok_tout = False
+            continue
+        if not attendre_fin_sms(imsi, avant):
+            log("suite : pas de fin de transaction vers IMSI %s en 90 s, on continue" % imsi)
+        time.sleep(2.0)
+    return ok_tout
+
+
 # ── Accueil : envoi effectif ──────────────────────────────────────────────────
 def envoyer_accueil(imsi, msisdn=None):
     if accueil_deja_fait(imsi):
@@ -346,11 +392,7 @@ def envoyer_accueil(imsi, msisdn=None):
         msisdn = msisdn_de_imsi(imsi)
     # On marque AVANT l'envoi pour ne pas boucler si l'abonne se re-attache vite.
     accueil_marque(imsi)
-    ok_tout = True
-    for t in textes_accueil(msisdn, imsi):
-        if not envoyer_texte(imsi=imsi, texte=t, sender=SERVICE_NUMBER):
-            ok_tout = False
-        time.sleep(1.5)       # on espace pour l'ordre d'arrivee
+    ok_tout = envoyer_suite(imsi, textes_accueil(msisdn, imsi))
     log("accueil %s IMSI %s (MSISDN %s)" % ("OK" if ok_tout else "partiel", imsi, msisdn))
     return ok_tout
 
@@ -553,9 +595,7 @@ def main():
         if not imsi:
             print("IMSI introuvable pour %s" % args.welcome); sys.exit(2)
         # test : on force l'envoi meme si deja fait recemment
-        for t in textes_accueil(args.welcome, imsi):
-            envoyer_texte(imsi=imsi, texte=t, sender=args.sender)
-            time.sleep(1.5)
+        envoyer_suite(imsi, textes_accueil(args.welcome, imsi), sender=args.sender)
         accueil_marque(imsi)
         print("accueil envoye a %s (IMSI %s)" % (args.welcome, imsi))
         return
