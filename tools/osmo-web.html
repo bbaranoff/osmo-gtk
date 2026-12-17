@@ -434,14 +434,14 @@ function etat() {
   }).catch(() => txt($("e-note"), "osmo-web ne repond plus"));
 }
 // THE SOUND of the call of his mobile: the browser asks for the microphone (getUserMedia), which goes to the
-// uplink of the mobile (8 kHz, 250 ms at a time); what the mobile hears comes as one stream and is played.
+// uplink of the mobile (8 kHz); what the mobile hears comes back and is played - both in one WebSocket (api/son-ws).
 let son = null;
 async function sonActiver() {
   if (son) return son;
   // THE AUDIO CONTEXT FIRST, IN THE CLICK: created after the permission prompt it is no longer in the
   // user's gesture and the browser leaves it suspended (the stream came, nothing was heard).
   const ctx = new (window.AudioContext || window.webkitAudioContext)();
-  const s = son = {ctx, flux: null, t: 0, fin: new AbortController(), oct: 0, niv: 0, micro: ""};
+  const s = son = {ctx, flux: null, ws: null, t: 0, fin: new AbortController(), oct: 0, niv: 0, micro: ""};
   ctx.resume().catch(() => {});
   ecouter(s);
   // the microphone is optional: without one (or refused) the call is still heard
@@ -456,13 +456,41 @@ async function sonActiver() {
   pr.onaudioprocess = e => { const x = e.inputBuffer.getChannelData(0);
     for (; phase < x.length; phase += pas) acc.push(Math.max(-1, Math.min(1, x[Math.floor(phase)])) * 32767 | 0);
     phase -= x.length;
-    if (acc.length >= 4000) {   /* 0,5 s par envoi : chaque requete passe par le Worker Cloudflare (quota) */ const o = new Uint8Array(new Int16Array(acc).buffer); acc = []; let t = ""; for (let i = 0; i < o.length; i++) t += String.fromCharCode(o[i]);
+    const ws = s.ws && s.ws.readyState === 1 ? s.ws : null;
+    if (ws && acc.length >= 320) { ws.send(new Int16Array(acc).buffer); acc = []; }   // the WebSocket: 40 ms frames, no request each
+    else if (!ws && acc.length >= 4000) {   /* 0,5 s par envoi : chaque requete passe par le Worker Cloudflare (quota) */ const o = new Uint8Array(new Int16Array(acc).buffer); acc = []; let t = ""; for (let i = 0; i < o.length; i++) t += String.fromCharCode(o[i]);
       api("api/son", {pcm: btoa(t)}).catch(() => {}); } };
   src.connect(pr); pr.connect(muet); muet.connect(ctx.destination); s.pr = pr;
   return s;
 }
+// one block of the downlink (s16le, 8 kHz, even length) into the audio context, 150 ms ahead
+function jouer(s, o) {
+  const ctx = s.ctx, n = o.length >> 1; if (!n) return;
+  const dv = new DataView(o.buffer, o.byteOffset, 2 * n), buf = ctx.createBuffer(1, n, 8000), c = buf.getChannelData(0);
+  let pic = 0;
+  for (let i = 0; i < n; i++) { const v = dv.getInt16(2 * i, true); c[i] = v / 32768; if (v > pic) pic = v; else if (-v > pic) pic = -v; }
+  s.oct += 2 * n; s.niv = Math.max(pic, s.niv * 0.8);
+  if (ctx.state !== "running") ctx.resume().catch(() => {});
+  const p = ctx.createBufferSource(); p.buffer = buf; p.connect(ctx.destination);
+  if (s.t < ctx.currentTime + 0.05 || s.t > ctx.currentTime + 1.5) s.t = ctx.currentTime + 0.15;   // started, or drifted: 150 ms ahead
+  p.start(s.t); s.t += n / 8000;
+}
+// [2026-12-17] the sound both ways in ONE WebSocket (api/son-ws): one request through the Worker for the whole call,
+// instead of a POST every 0,5 s and a GET every 2 s. If it does not open, the HTTP way below (ecouterHttp).
 function ecouter(s) {
-  const ctx = s.ctx;
+  if (son !== s || s.fin.signal.aborted) return;
+  let ws, ouvert = false;
+  try { const u = new URL("api/son-ws", location.href); u.protocol = u.protocol === "https:" ? "wss:" : "ws:"; ws = new WebSocket(u.href); }
+  catch (e) { return ecouterHttp(s); }
+  ws.binaryType = "arraybuffer"; s.ws = ws;
+  ws.onopen = () => { ouvert = true; };
+  ws.onmessage = e => { if (son === s && e.data instanceof ArrayBuffer) jouer(s, new Uint8Array(e.data, 0, e.data.byteLength & ~1)); };
+  ws.onclose = () => { if (s.ws === ws) s.ws = null;
+    if (son !== s || s.fin.signal.aborted) return;
+    if (!ouvert) return ecouterHttp(s);                  // refused (no mobile: the HTTP way says why) or no WebSocket on the way
+    setTimeout(() => ecouter(s), 2000); };               // osmo-web restarted: again
+}
+function ecouterHttp(s) {
   (async () => {   // the stream ends when osmo-web restarts: it is asked again (every 2 s) while the sound stays on
    for (;;) {
     let fini = false;
@@ -473,15 +501,7 @@ function ecouter(s) {
       for (;;) { const {value, done} = await lec.read(); if (done) break;
         let o = value; if (reste) { const u = new Uint8Array(o.length + 1); u[0] = reste[0]; u.set(o, 1); o = u; reste = null; }
         if (o.length & 1) { reste = o.slice(-1); o = o.subarray(0, o.length - 1); }
-        const n = o.length >> 1; if (!n) continue;
-        const dv = new DataView(o.buffer, o.byteOffset, 2 * n), buf = ctx.createBuffer(1, n, 8000), c = buf.getChannelData(0);
-        let pic = 0;
-        for (let i = 0; i < n; i++) { const v = dv.getInt16(2 * i, true); c[i] = v / 32768; if (v > pic) pic = v; else if (-v > pic) pic = -v; }
-        s.oct += 2 * n; s.niv = Math.max(pic, s.niv * 0.8);
-        if (ctx.state !== "running") ctx.resume().catch(() => {});
-        const p = ctx.createBufferSource(); p.buffer = buf; p.connect(ctx.destination);
-        if (s.t < ctx.currentTime + 0.05 || s.t > ctx.currentTime + 1.5) s.t = ctx.currentTime + 0.15;   // started, or drifted: 150 ms ahead
-        p.start(s.t); s.t += n / 8000; }
+        jouer(s, o); }
     } catch (e) { if (son === s && (fini || e.name !== "TypeError")) { txt($("e-ms-etat"), "son : " + (e.message || e)); fini = true; } }
     if (son !== s || s.fin.signal.aborted) return;
     if (fini) return sonCouper();
@@ -490,14 +510,14 @@ function ecouter(s) {
    }
   })();
 }
-async function sonCouper() { const s = son; son = null; sonDire(); if (!s) return; try { s.fin.abort(); if (s.pr) s.pr.disconnect(); if (s.flux) s.flux.getTracks().forEach(t => t.stop()); await s.ctx.close(); } catch (e) {} }
+async function sonCouper() { const s = son; son = null; sonDire(); if (!s) return; try { s.fin.abort(); if (s.ws) { const w = s.ws; s.ws = null; w.close(); } if (s.pr) s.pr.disconnect(); if (s.flux) s.flux.getTracks().forEach(t => t.stop()); await s.ctx.close(); } catch (e) {} }
 // what the page receives and plays, said next to the buttons: one sees the sound before hearing it
 function sonDire() {
   txt($("n-son"), son ? "Son : on" : "Son : off"); $("n-son").classList.toggle("ici", !!son);
   let e = $("e-son");
   if (!e) { e = el("div", "mono"); e.id = "e-son"; e.style.cssText = "margin-top:6px;font-size:12px"; $("e-ms-boutons").after(e); }
   const s = son;
-  txt(e, !s ? "" : "son : " + (s.ctx.state === "running" ? "lecture" : "navigateur en attente (clique dans la page)") + "  ·  recu " + Math.round(s.oct / 1024) + " ko"
+  txt(e, !s ? "" : "son : " + (s.ctx.state === "running" ? "lecture" : "navigateur en attente (clique dans la page)") + "  ·  recu " + Math.round(s.oct / 1024) + " ko" + (s.ws ? " (websocket)" : "")
       + "  ·  niveau " + "#".repeat(Math.min(20, Math.round(20 * s.niv / 32768))).padEnd(20, ".") + (s.micro ? "  ·  " + s.micro : "  ·  micro " + (s.flux ? "ouvert" : "...")));
 }
 setInterval(sonDire, 500);

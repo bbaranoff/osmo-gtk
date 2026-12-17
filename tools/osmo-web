@@ -450,6 +450,95 @@ def journaux_ms(qui, tout):
     return r
 
 
+class SonWS:
+    """[2026-12-17] THE SOUND OF A CALL OVER ONE WEBSOCKET (RFC 6455, by hand): GET /api/son-ws. Each request
+    through the Cloudflare Worker counts (free plan: 100 000 a day), and the HTTP sound cost one POST every
+    0,5 s plus a GET every 2 s: one WebSocket is one request for the whole call. Server -> client: binary
+    frames, the downlink ring as it fills (raw s16le, 8 kHz, as GET /api/son); client -> server: binary
+    frames, the microphone (raw s16le, 8 kHz, as POST /api/son, .web touched the same way); ping/pong, close.
+    write() is what visiteurs.diffuser() calls: it raises OSError once the socket is closed, which ends it."""
+    MAX = 1 << 16
+
+    def __init__(self, req, ul):
+        self.req, self.ul, self.verrou, self.ferme = req, ul, threading.Lock(), False
+
+    def _envoyer(self, op, data=b""):
+        import struct
+        n = len(data)
+        h = bytes([0x80 | op]) + (bytes([n]) if n < 126 else struct.pack("!BH", 126, n) if n < 65536 else struct.pack("!BQ", 127, n))
+        with self.verrou:
+            if self.ferme and op != 8:
+                raise OSError("websocket fermee")
+            self.req.wfile.write(h + data)
+            self.req.wfile.flush()
+
+    def write(self, b):
+        self._envoyer(2, bytes(b))
+
+    def flush(self):
+        pass
+
+    def fermer(self, code=1000):
+        import struct
+        if not self.ferme:
+            self.ferme = True
+            try:
+                self._envoyer(8, struct.pack("!H", code))
+            except OSError:
+                pass
+        try:
+            import socket
+            self.req.connection.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+    def lire(self):
+        """The frames of the client (masked, as RFC 6455 wants), in a thread of their own."""
+        import struct
+        r, morceaux, op0 = self.req.rfile, [], 0
+        try:
+            while not self.ferme:
+                h = r.read(2)
+                if len(h) < 2:
+                    break
+                fin, op, masque, n = h[0] & 0x80, h[0] & 0x0F, h[1] & 0x80, h[1] & 0x7F
+                if n == 126:
+                    n = struct.unpack("!H", r.read(2))[0]
+                elif n == 127:
+                    n = struct.unpack("!Q", r.read(8))[0]
+                if not masque or n > self.MAX:
+                    return self.fermer(1002 if not masque else 1009)
+                k = r.read(4)
+                d = r.read(n)
+                if len(k) < 4 or len(d) < n:
+                    break
+                d = bytes(b ^ k[i & 3] for i, b in enumerate(d)) if n < 64 else \
+                    (int.from_bytes(d, "little") ^ int.from_bytes(k * (n // 4 + 1), "little") & ((1 << (8 * n)) - 1)).to_bytes(n, "little")
+                if op == 8:                             # close: answered, then the sound stops
+                    return self.fermer(1000)
+                if op == 9:
+                    self._envoyer(10, d)
+                    continue
+                if op == 10:
+                    continue
+                if op in (1, 2):
+                    morceaux, op0 = [d], op
+                elif op == 0:
+                    morceaux.append(d)
+                    if sum(map(len, morceaux)) > self.MAX:
+                        return self.fermer(1009)
+                else:
+                    return self.fermer(1002)
+                if fin:
+                    b = b"".join(morceaux)
+                    morceaux = []
+                    if op0 == 2 and self.ul and b:      # the microphone, into the uplink of HIS mobile
+                        visiteurs.micro(self.ul, b)
+        except (OSError, ValueError, struct.error):
+            pass
+        self.fermer(1000)
+
+
 class Requete(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "osmo-web"
@@ -656,6 +745,8 @@ class Requete(BaseHTTPRequestHandler):
             self.send_header("Connection", "close")
             self.end_headers()
             visiteurs.diffuser(a[0], self.wfile)
+        elif u.path == "/api/son-ws":        # the same sound and the microphone, both ways in ONE WebSocket (SonWS)
+            self._son_ws()
         elif u.path == "/api/ms":            # the visitor's number and mobile (the administrator's instances)
             qui, admin = self._qui()
             self._json(visiteurs.etat(qui, admin) if qui else {"actif": False})
@@ -666,6 +757,33 @@ class Requete(BaseHTTPRequestHandler):
             self._json({"texte": infos_texte()})
         else:
             self._json({"erreur": "inconnu"}, 404)
+
+    def _son_ws(self):
+        import base64
+        import hashlib
+        cle = (self.headers.get("Sec-WebSocket-Key") or "").strip()
+        if "websocket" not in (self.headers.get("Upgrade") or "").lower() or not cle:
+            return self._json({"erreur": "WebSocket attendue"}, 400)
+        o = self.headers.get("Origin")        # a page of another site must not open HIS microphone
+        if o and urlparse(o).netloc.lower() != (self.headers.get("Host") or "").lower():
+            return self._json({"erreur": "origine refusee"}, 403)
+        qui, admin = self._qui()
+        a = visiteurs.anneaux(qui, admin) if qui else None
+        if not a:
+            return self._json({"erreur": "lance d abord ton mobile (Vue d ensemble)"}, 409)
+        self.send_response(101)
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", base64.b64encode(hashlib.sha1(
+            (cle + "258EAFA5-E914-47DA-95CA-C5AB0DC11B85").encode()).digest()).decode())
+        self.end_headers()
+        self.close_connection = True
+        ws = SonWS(self, a[1])
+        threading.Thread(target=ws.lire, daemon=True).start()
+        try:
+            visiteurs.diffuser(a[0], ws, duree=6 * 3600)
+        finally:
+            ws.fermer(1001)
 
     def do_POST(self):
         if not self._hote_ok():
