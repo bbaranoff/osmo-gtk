@@ -94,6 +94,15 @@ details.couche > summary { font-weight:bold; color:var(--accent); }
 #s-corps.un { grid-template-columns:1fr; } #s-corps > div[hidden] { display:none; }
 #s-quoi { display:inline-block; min-width:9.5em; text-align:center; color:var(--accent); font-weight:bold; }
 #c-sortie, #j-texte, #m-texte { flex:1; min-height:0; }
+/* « DEUX COMPTES » (a computer only): the console of a second c54x.org account beside this one, /web/b/ in a frame, its
+   own session (the Worker's cookie g_s2b). Hidden under 1000 px wide, on the smartphone layout and inside a frame. */
+#n-deux { display:none; }
+html.deux-ok #n-deux { display:block; }
+#deux { flex:1 1 0; min-width:0; border:0; border-left:3px solid var(--accent); background:var(--fond); }
+html.deux main { flex:1 1 0; }
+html.deux nav:not(#c3-nav), html.b nav:not(#c3-nav) { width:180px; }
+html.b nav:not(#c3-nav) h1::after { content:' 2'; color:var(--accent); }
+@media (max-width:999px) { #n-deux, #deux { display:none !important; } }
 /* the smartphone layout (html.m): set by the script below on a narrow screen, and always on m.c54x.org/web. The menu becomes
    a bar of tabs at the bottom, under the thumb; each page scrolls; everything is stacked in one column, with larger targets. */
 html.m body { flex-direction:column; }
@@ -139,6 +148,7 @@ html.m .mg-outils { flex-wrap:wrap; } html.m .mg-smileys { font-size:20px; } htm
   <h2>Telephone</h2>
   <button data-p="sms">Messager <span id="sms-nb"></span></button>
   <a id="n-telnet" href="https://c54x.org/telnet/" style="display:none" title="le VTY de ton mobile, dans une page a part">Telnet</a>
+  <button id="n-deux" title="un second compte c54x.org a cote, connecte a part (par ex. l administrateur ici et un visiteur la, pour s appeler de l un a l autre)">Deux comptes</button>
   <a id="n-m" href="https://m.c54x.org/web/" style="display:none" title="la meme console, mise en page pour un smartphone">Version mobile</a>
   <div id="n-compte" style="display:none;margin-top:auto;padding-top:14px">
     <h2>Compte</h2>
@@ -266,9 +276,12 @@ html.m .mg-outils { flex-wrap:wrap; } html.m .mg-smileys { font-size:20px; } htm
 <script>
 // on c54x.org: the band of the site above the console, and the way to /telnet (the VTY of one's own mobile, a page of its own)
 const etroit = matchMedia("(max-width:760px)"), surM = /^m\./.test(location.hostname);
-const mobile = () => document.documentElement.classList.toggle("m", surM || etroit.matches);
+// « Deux comptes »: this page is the second account's half (/web/b/, in the frame of the first one), or the first one
+const DEUX_B = /^\/web\/b\//.test(location.pathname), cadre = window.self !== window.top;
+const mobile = () => document.documentElement.classList.toggle("m", (surM && !DEUX_B) || etroit.matches);
 mobile(); etroit.addEventListener("change", mobile);
-if (/(^|\.)c54x\.org$/.test(location.hostname)) {
+if (DEUX_B) { document.documentElement.classList.add("b"); document.title = "osmo-web (second compte)"; }
+if (/(^|\.)c54x\.org$/.test(location.hostname) && !DEUX_B) {
   document.getElementById("n-telnet").style.display = "";
   const nm = document.getElementById("n-m"); nm.style.display = "";
   if (surM) { nm.href = "https://c54x.org/web/?desk=1";   /* ?desk=1: a smartphone is otherwise sent back here */ nm.textContent = "Version bureau"; nm.title = "la console sur c54x.org"; }
@@ -442,6 +455,7 @@ async function sonActiver() {
   // user's gesture and the browser leaves it suspended (the stream came, nothing was heard).
   const ctx = new (window.AudioContext || window.webkitAudioContext)();
   const s = son = {ctx, flux: null, ws: null, t: 0, fin: new AbortController(), oct: 0, niv: 0, micro: ""};
+  if (sonCanal) sonCanal.postMessage({pris: true, deux: enDeux()});   // « Deux comptes »: the other half lets it go
   ctx.resume().catch(() => {});
   ecouter(s);
   // the microphone is optional: without one (or refused) the call is still heard
@@ -527,7 +541,7 @@ function ms() {
     $("n-compte").style.display = d.actif ? "" : "none";       // behind the sign-in of c54x.org/web: who, and sign out
     if (d.actif) txt($("n-qui"), d.admin ? "administrateur" : (d.nom || "visiteur") + (d.numero ? " · " + d.numero : ""));
     $("e-ms").style.display = d.actif ? "" : "none";
-    $("e-qr").hidden = !(d.actif && /(^|\.)c54x\.org$/.test(location.hostname)); if (!d.actif && qrFin) qrCacher();      // signed in on c54x.org only
+    $("e-qr").hidden = !(d.actif && /(^|\.)c54x\.org$/.test(location.hostname)) || DEUX_B;   /* « Deux comptes »: the first half's */ if (!d.actif && qrFin) qrCacher();      // signed in on c54x.org only
     if (!d.actif) return;
     const B = (t, f) => { const b = el("button", "b", t); b.onclick = f; return b; }, agir = c => api("api/ms", c).then(r => { if (r.erreur) txt($("e-ms-etat"), r.erreur); else ms(); });
     txt($("e-ms-titre"), d.admin ? "Mon mobile (le telephone du banc)" : "Mon mobile");
@@ -592,6 +606,27 @@ function qrCompter() {
 $("e-qr-voir").onclick = () => { if (qrFin) return qrCacher(); qrTours = 0; qrTirer(); };
 $("n-son").onclick = () => (son ? sonCouper() : sonActiver()).then(() => { sonDire(); ms(); }, e => txt($("e-ms-etat"), "son : " + (e.message || e)));
 $("n-sortir").onclick = () => { sonCouper().then(() => { location.href = "_auth/signout"; }); };   // the Worker ends the session
+// « DEUX COMPTES »: the second account's console in a frame beside this one (/web/b/: the same console, under the Worker's
+// second session g_s2b, signed in by the same door). Remembered in this browser; the frame removed = its polls and its sound
+// stopped. Its requests count too on the Worker's quota: on demand only.
+const deuxPeut = () => /(^|\.)c54x\.org$/.test(location.hostname) && !DEUX_B && !cadre && !surM;
+function deuxComptes(on) {
+  on = on && deuxPeut();
+  try { localStorage.setItem("osmo-deux", on ? "1" : ""); } catch (e) {}
+  document.documentElement.classList.toggle("deux", on);
+  $("n-deux").classList.toggle("ici", on); txt($("n-deux"), on ? "Un seul compte" : "Deux comptes");
+  let f = $("deux");
+  if (on && !f) { f = document.createElement("iframe"); f.id = "deux"; f.title = "second compte"; f.src = "/web/b/";
+                  f.allow = "microphone; autoplay"; document.body.append(f); }
+  if (!on && f) f.remove();
+}
+if (deuxPeut()) { document.documentElement.classList.add("deux-ok"); $("n-deux").onclick = () => deuxComptes(!$("deux"));
+  let m = ""; try { m = localStorage.getItem("osmo-deux"); } catch (e) {} if (m === "1" && innerWidth >= 1000) deuxComptes(true); }
+// ONE SOUND between the two halves: the microphone and the earpiece only where « Son » was clicked; that half takes it,
+// the other one lets it go (it does not take it back by itself)
+const sonCanal = "BroadcastChannel" in window ? new BroadcastChannel("osmo-web-son") : null;
+const enDeux = () => DEUX_B || document.documentElement.classList.contains("deux");
+if (sonCanal) sonCanal.onmessage = e => { if (e.data && e.data.pris && e.data.deux && enDeux() && son) sonCouper().then(() => { sonDire(); ms(); }); };
 ms(); setInterval(() => { if (!document.hidden) ms(); }, 15000);
 $("e-go").onclick = () => api("api/banc", {action:"demarrer", a51:$("e-a51").checked}).then(r => { if (r.erreur) txt($("e-note"), r.erreur); etat(); });
 $("e-stop").onclick = () => { if (confirm("Arreter le banc (osmo-all stop) ?")) api("api/banc", {action:"arreter"}).then(r => { if (r.erreur) txt($("e-note"), r.erreur); etat(); }); };
