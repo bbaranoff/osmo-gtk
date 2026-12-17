@@ -39,7 +39,7 @@ class PageInstall:
         if self._ppa:
             boutons = (("Etat", "operator-full status : chaque module du coeur, installe ou non, version, origine",
                         lambda: self.install_verifier()),
-                       ("Installer (PPA)", "sudo operator-full install apt : les paquets du PPA ppa:pl4ystore/ppa",
+                       ("Installer (PPA)", "sudo operator-full install apt : les paquets du dépôt apt de c54x.org (Gitea)",
                         lambda: self._install(["install", "apt"])),
                        ("Installer depuis git", "sudo operator-full install git : les depots tels qu ils sont, construits ici (long)",
                         lambda: self._install(["install", "git"])),
