@@ -189,8 +189,12 @@ html.m .mg-outils { flex-wrap:wrap; } html.m .mg-smileys { font-size:20px; } htm
   <!-- [2026-12-19] the WAN hub only (osmo-agregation): the turning code that lets a node join, admin only -->
   <div id="e-agr" hidden style="margin:8px 0;padding:10px 12px;border:2px solid var(--vert)">
     <div class="barre"><b>🔗 Agréger un nœud au WAN</b><button class="b" id="e-agr-voir">Afficher le code</button><span class="pousse mono" id="e-agr-etat"></span></div>
-    <p id="e-agr-corps" style="display:none;margin:8px 0 0">Sur le nouveau nœud : <span class="mono" style="font-size:1.3em" id="e-agr-cmd"></span><br>
-      Le code change toutes les 5 minutes (le précédent reste bon 5 minutes de plus). Le nœud reçoit 10.99.0.N et un indicatif ; ses mobiles doivent être numérotés N001XX. Rien n'est redémarré ici.</p>
+    <div id="e-agr-corps" style="display:none;gap:16px;align-items:center;flex-wrap:wrap;margin-top:8px">
+      <div id="e-agr-qr" style="width:180px;flex:none;background:#fff"></div>
+      <p style="margin:0;flex:1;min-width:220px"><b>Un téléphone</b> (appli Network Monitor) : scanner ce QR code - le WireGuard de l'appli se configure seul (10.99.0.10 et suivants).<br>
+      <b>Un nœud</b> : <span class="mono" style="font-size:1.2em" id="e-agr-cmd"></span> (il reçoit 10.99.0.N et un indicatif ; ses mobiles doivent être numérotés N001XX).<br>
+      Le code change toutes les 5 minutes (le précédent reste bon 5 minutes de plus). Rien n'est redémarré ici.</p>
+    </div>
   </div>
   <div class="cartes" id="e-etapes"></div>
   <div class="cartes" id="e-coeur"></div>
@@ -628,6 +632,7 @@ function agrLire() {
     $("e-agr").hidden = false;
     if ($("e-agr-corps").style.display === "none") return;
     txt($("e-agr-cmd"), "sudo osmo-agreger " + d.code);
+    if (/^<svg[\s>]/.test(d.svg || "")) { $("e-agr-qr").innerHTML = d.svg; const g = $("e-agr-qr").querySelector("svg"); g.style.width = "100%"; g.style.height = "auto"; }
     let reste = d.reste;
     clearInterval(agrMinuteur);
     agrMinuteur = setInterval(() => {
@@ -639,7 +644,7 @@ function agrLire() {
 $("e-agr-voir").onclick = () => {
   const c = $("e-agr-corps");
   if (c.style.display !== "none") { c.style.display = "none"; clearInterval(agrMinuteur); txt($("e-agr-etat"), ""); txt($("e-agr-voir"), "Afficher le code"); return; }
-  c.style.display = "block"; txt($("e-agr-voir"), "Cacher le code"); agrLire();
+  c.style.display = "flex"; txt($("e-agr-voir"), "Cacher le code"); agrLire();
 };
 agrLire();
 function qrlCacher(t) { $("e-qrl-corps").style.display = "none"; $("e-qrl-img").replaceChildren(); txt($("e-qrl-voir"), "Afficher le QR code"); txt($("e-qrl-etat"), t || ""); }

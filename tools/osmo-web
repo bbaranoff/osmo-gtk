@@ -702,7 +702,16 @@ class Requete(BaseHTTPRequestHandler):
                 return
             try:
                 with urllib.request.urlopen("http://127.0.0.1:8095/code", timeout=3) as r:
-                    return self._json(json.loads(r.read()))
+                    d = json.loads(r.read())
+                # the QR code of the app's built-in WireGuard: osmo://wan, the code and this hub
+                hote = re.sub(r"[^A-Za-z0-9.:-]", "", (self.headers.get("Host") or "c54x.org").split(",")[0])
+                d["lien"] = "osmo://wan?c=%s&h=%s" % (d.get("code", ""), hote)
+                try:
+                    d["svg"] = subprocess.run(["qrencode", "-t", "SVG", "-m", "2", "-o", "-", d["lien"]],
+                                              capture_output=True, text=True, timeout=5).stdout
+                except (OSError, subprocess.SubprocessError):
+                    d["svg"] = ""
+                return self._json(d)
             except (OSError, ValueError):
                 return self._json({"erreur": "pas de hub ici (osmo-agregation arrete)"}, 404)
         elif u.path == "/api/etat":
