@@ -661,7 +661,8 @@ agrLire();
 fetch("api/qr-admin", {cache: "no-store"}).then(r => r.ok ? r.json() : null).then(d => {
   if (!d || !/^<svg[\s>]/.test(d.svg || "")) return;
   $("e-adm").hidden = false;
-  txt($("e-adm-adr"), d.adresses.join(", ") + (d.hub ? " · hub du WAN" : d.wan ? " · dans le WAN" : " · hors WAN"));
+  txt($("e-adm-adr"), "publique " + (d.publique || "aucune") + " · WireGuard " + (d.wireguard || "aucune") +
+    " · locale " + ((d.locales || []).join(", ") || "aucune") + (d.hub ? " · hub du WAN" : d.wan ? " · dans le WAN" : " · hors WAN"));
   txt($("e-adm-etat"), d.indicatif ? "ce banc : indicatif " + d.indicatif + " · mobiles " + d.numeros : "hors WAN : pas d'indicatif");
   // the hub: every bench of the WAN - its indicatif, connected (tunnel) and active (bench running)
   if ((d.bancs || []).length) {

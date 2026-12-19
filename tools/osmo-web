@@ -700,7 +700,10 @@ class Requete(BaseHTTPRequestHandler):
             if self._coeur_refuse():
                 return
             e = etat_wan()
-            adr = [a for a in ([e["wan"]] if e["wan"] else []) + APPLI_ADRESSES if a]
+            # [2026-12-19] the public address first (a node behind a public name: https://NAME/banc, Apache passes
+            # /banc/admin/ to the app port), then its WireGuard address, then its local ones
+            publique = ["https://%s/banc" % HUB_PUBLIC[0]] if HUB_PUBLIC else []
+            adr = [a for a in publique + ([e["wan"]] if e["wan"] else []) + APPLI_ADRESSES if a]
             adr = list(dict.fromkeys(adr))
             if not adr:
                 return self._json({"erreur": "l appli n est servie sur aucune adresse (option --appli)"}, 404)
@@ -710,7 +713,8 @@ class Requete(BaseHTTPRequestHandler):
                 svg = svg[svg.find("<svg"):] if "<svg" in svg else ""
             except (OSError, subprocess.SubprocessError):
                 svg = ""
-            return self._json({"adresses": adr, "nom": e["nom"], "wan": e["wan"], "hub": e["hub"], "svg": svg,
+            return self._json({"adresses": adr, "publique": publique[0] if publique else None,
+                               "wireguard": e["wan"], "locales": [a for a in APPLI_ADRESSES if a != e["wan"]], "nom": e["nom"], "wan": e["wan"], "hub": e["hub"], "svg": svg,
                                "indicatif": e.get("indicatif"), "numeros": e.get("numeros"), "actif": e.get("actif"), "bancs": e.get("bancs", [])})
         elif u.path == "/api/code-noeud":
             # [2026-12-19] on the WAN hub: the turning code that lets a node join (osmo-agregation, 127.0.0.1:8095),
