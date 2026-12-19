@@ -186,6 +186,12 @@ html.m .mg-outils { flex-wrap:wrap; } html.m .mg-smileys { font-size:20px; } htm
       <p style="margin:0;flex:1;min-width:220px">Scanne ce QR code avec l'appareil photo du téléphone (ou « Scanner le QR code » dans l'appli) : l'appli <b>Network Monitor</b> s'inscrit sur ce nœud (<span class="mono" id="e-qrl-noeud"></span>) et reçoit son compte SIP. L'invitation ne sert qu'une fois, pour ce pseudo.<br><span class="mono" id="e-qrl-lien" style="font-size:.85em;word-break:break-all"></span></p>
     </div>
   </div>
+  <!-- [2026-12-19] the WAN hub only (osmo-agregation): the turning code that lets a node join, admin only -->
+  <div id="e-agr" hidden style="margin:8px 0;padding:10px 12px;border:2px solid var(--vert)">
+    <div class="barre"><b>🔗 Agréger un nœud au WAN</b><button class="b" id="e-agr-voir">Afficher le code</button><span class="pousse mono" id="e-agr-etat"></span></div>
+    <p id="e-agr-corps" style="display:none;margin:8px 0 0">Sur le nouveau nœud : <span class="mono" style="font-size:1.3em" id="e-agr-cmd"></span><br>
+      Le code change toutes les 5 minutes (le précédent reste bon 5 minutes de plus). Le nœud reçoit 10.99.0.N et un indicatif ; ses mobiles doivent être numérotés N001XX. Rien n'est redémarré ici.</p>
+  </div>
   <div class="cartes" id="e-etapes"></div>
   <div class="cartes" id="e-coeur"></div>
   <pre id="e-sortie" style="flex:1;min-height:0"></pre>
@@ -614,6 +620,28 @@ function qrCompter() {
 $("e-qr-voir").onclick = () => { if (qrFin) return qrCacher(); qrTours = 0; qrTirer(); };
 // [2026-12-19] the QR code of this node (the console of a LAN node, not c54x.org): an invitation, one use, for a pseudo
 $("e-qrl").hidden = /(^|\.)c54x\.org$/.test(location.hostname);
+// [2026-12-19] the code of the WAN hub: the box shows only where it answers (the hub, as administrator)
+let agrMinuteur = null;
+function agrLire() {
+  fetch("api/code-noeud", {cache: "no-store"}).then(r => r.ok ? r.json() : null).then(d => {
+    if (!d || !/^\d{6}$/.test(d.code || "")) { $("e-agr").hidden = true; return; }
+    $("e-agr").hidden = false;
+    if ($("e-agr-corps").style.display === "none") return;
+    txt($("e-agr-cmd"), "sudo osmo-agreger " + d.code);
+    let reste = d.reste;
+    clearInterval(agrMinuteur);
+    agrMinuteur = setInterval(() => {
+      reste--; txt($("e-agr-etat"), "code " + d.code + " · encore " + Math.floor(reste / 60) + " min " + String(reste % 60).padStart(2, "0") + " s");
+      if (reste <= 0) { clearInterval(agrMinuteur); agrLire(); }
+    }, 1000);
+  }).catch(() => { $("e-agr").hidden = true; });
+}
+$("e-agr-voir").onclick = () => {
+  const c = $("e-agr-corps");
+  if (c.style.display !== "none") { c.style.display = "none"; clearInterval(agrMinuteur); txt($("e-agr-etat"), ""); txt($("e-agr-voir"), "Afficher le code"); return; }
+  c.style.display = "block"; txt($("e-agr-voir"), "Cacher le code"); agrLire();
+};
+agrLire();
 function qrlCacher(t) { $("e-qrl-corps").style.display = "none"; $("e-qrl-img").replaceChildren(); txt($("e-qrl-voir"), "Afficher le QR code"); txt($("e-qrl-etat"), t || ""); }
 $("e-qrl-voir").onclick = () => {
   if ($("e-qrl-corps").style.display !== "none") return qrlCacher();

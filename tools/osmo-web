@@ -695,6 +695,16 @@ class Requete(BaseHTTPRequestHandler):
                 pass
             finally:
                 DIFFUSION.sortir(f)
+        elif u.path == "/api/code-noeud":
+            # [2026-12-19] on the WAN hub: the turning code that lets a node join (osmo-agregation, 127.0.0.1:8095),
+            # the administrator's only. 404 where this machine is not a hub (no osmo-agregation here).
+            if self._coeur_refuse():
+                return
+            try:
+                with urllib.request.urlopen("http://127.0.0.1:8095/code", timeout=3) as r:
+                    return self._json(json.loads(r.read()))
+            except (OSError, ValueError):
+                return self._json({"erreur": "pas de hub ici (osmo-agregation arrete)"}, 404)
         elif u.path == "/api/etat":
             e = etat_du_banc()
             e["visiteur"] = self._visiteur()
