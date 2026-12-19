@@ -1292,7 +1292,8 @@ class AppliSpectre(BaseHTTPRequestHandler):
 
     def do_POST(self):
         # [2026-12-19] the app « Network Monitor admin »: this node joins the WAN (osmo-agreger), with the hub's code
-        if urlparse(self.path).path != "/admin/agreger":
+        chemin = urlparse(self.path).path
+        if chemin not in ("/admin/agreger", "/admin/retirer"):
             return self.send_error(404)
         if not self._jeton_ok():
             return
@@ -1301,6 +1302,18 @@ class AppliSpectre(BaseHTTPRequestHandler):
             d = json.loads(self.rfile.read(min(n, 4096)) or b"{}")
         except ValueError:
             return self._repondre({"erreur": "json illisible"}, 400)
+        if chemin == "/admin/retirer":
+            # [2026-12-19] the hub: undo the link of bench n (osmo-agregation, 127.0.0.1:8095/noeud/retirer)
+            try:
+                req = urllib.request.Request("http://127.0.0.1:8095/noeud/retirer", method="POST",
+                                             data=json.dumps({"n": int(d.get("n"))}).encode(),
+                                             headers={"Content-Type": "application/json"})
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    return self._repondre(json.loads(r.read()))
+            except urllib.error.HTTPError as e:
+                return self._repondre({"erreur": e.read().decode(errors="replace")[:300]}, e.code)
+            except (OSError, ValueError, TypeError) as e:
+                return self._repondre({"erreur": "ce noeud n est pas le hub, ou : %s" % e}, 404)
         code, hub = str(d.get("code", "")), str(d.get("hub", ""))
         if not re.match(r"^\d{6}$", code) or not re.match(r"^https://[A-Za-z0-9.-]+(:\d+)?$", hub):
             return self._repondre({"erreur": "code (6 chiffres) ou hub (https://nom) invalide"}, 400)
