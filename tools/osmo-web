@@ -1170,8 +1170,12 @@ def appli(adresse):
             except OSError:
                 return
             threading.Thread(target=_appli_trames, args=(sk,), daemon=True).start()
+    try:
+        h = ThreadingHTTPServer((adresse, 8081), AppliSpectre)
+    except OSError:
+        srv.close()                         # the next try binds 8080 again
+        raise
     threading.Thread(target=accepter, daemon=True).start()
-    h = ThreadingHTTPServer((adresse, 8081), AppliSpectre)
     h.daemon_threads = True
     threading.Thread(target=h.serve_forever, daemon=True).start()
     print("osmo-web : appli du telephone sur %s (trames ws 8080, spectres http 8081)" % adresse, flush=True)
@@ -1197,11 +1201,33 @@ def main():
         visiteurs.lancer_menage()
     PAIRS[:] = a.pair
     DIFFUSION = Diffusion()
-    for adresse in a.appli:
+    # [2026-12-19] --appli takes an address OR an interface (wlp1s0, eth0): an interface is served at ITS current
+    # IPv4 (DHCP moves it - 192.168.1.101 became .149 and the app lost the spectra). Not there yet (Wi-Fi coming
+    # up, tunnel down): tried again every 30 s, so the app gets it without a restart.
+    def ipv4(nom):
         try:
-            appli(adresse)
-        except OSError as e:
-            print("osmo-web : --appli %s : %s" % (adresse, e), file=sys.stderr, flush=True)
+            out = subprocess.run(["ip", "-4", "-o", "addr", "show", "dev", nom], capture_output=True, text=True,
+                                 timeout=3).stdout.split()
+            return out[out.index("inet") + 1].split("/")[0] if "inet" in out else None
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+
+    def servir_appli(nom):
+        dit = None
+        while True:
+            adresse = nom if re.match(r"^[0-9.]+$", nom) else ipv4(nom)
+            try:
+                if adresse is None:
+                    raise OSError("pas d'adresse IPv4 sur %s" % nom)
+                appli(adresse)
+                return
+            except OSError as e:
+                if str(e) != dit:
+                    dit = str(e)
+                    print("osmo-web : --appli %s : %s (nouvel essai toutes les 30 s)" % (nom, e), file=sys.stderr, flush=True)
+            time.sleep(30)
+    for adresse in a.appli:
+        threading.Thread(target=servir_appli, args=(adresse,), daemon=True).start()
     try:
         srv = ThreadingHTTPServer((a.bind, a.port), Requete)
     except OSError as e:
