@@ -178,6 +178,14 @@ html.m .mg-outils { flex-wrap:wrap; } html.m .mg-smileys { font-size:20px; } htm
       <p style="margin:0;flex:1;min-width:220px">Scanne ce QR code avec l'appareil photo du téléphone (ou « Scanner le QR code de la console » dans l'appli) : l'appli Android <b>Network Monitor</b> s'ouvre connectée à ton compte c54x.org, sans rien saisir. Il ne sert qu'une fois et vaut 2 minutes ; ne le montre à personne d'autre.<br><a href="/apk/" style="color:var(--accent)">télécharger l'appli (APK)</a></p>
     </div>
   </div>
+  <!-- [2026-12-19] the QR code of THIS node (not c54x.org): an invitation of osmo-inscription, api/qr-noeud -->
+  <div id="e-qrl" hidden style="margin:8px 0;padding:10px 12px;border:2px solid var(--vert)">
+    <div class="barre"><b>📱 Rejoindre ce nœud depuis l'appli</b><input id="e-qrl-pseudo" placeholder="pseudo de la personne" maxlength="40" style="max-width:14em"><button class="b" id="e-qrl-voir">Afficher le QR code</button><span class="pousse mono" id="e-qrl-etat"></span></div>
+    <div id="e-qrl-corps" style="display:none;gap:16px;align-items:center;flex-wrap:wrap;margin-top:8px">
+      <div id="e-qrl-img" style="width:200px;flex:none;background:#fff"></div>
+      <p style="margin:0;flex:1;min-width:220px">Scanne ce QR code avec l'appareil photo du téléphone (ou « Scanner le QR code » dans l'appli) : l'appli <b>Network Monitor</b> s'inscrit sur ce nœud (<span class="mono" id="e-qrl-noeud"></span>) et reçoit son compte SIP. L'invitation ne sert qu'une fois, pour ce pseudo.<br><span class="mono" id="e-qrl-lien" style="font-size:.85em;word-break:break-all"></span></p>
+    </div>
+  </div>
   <div class="cartes" id="e-etapes"></div>
   <div class="cartes" id="e-coeur"></div>
   <pre id="e-sortie" style="flex:1;min-height:0"></pre>
@@ -604,6 +612,21 @@ function qrCompter() {
   qrCacher("QR code expiré : « Afficher le QR code » pour un nouveau");
 }
 $("e-qr-voir").onclick = () => { if (qrFin) return qrCacher(); qrTours = 0; qrTirer(); };
+// [2026-12-19] the QR code of this node (the console of a LAN node, not c54x.org): an invitation, one use, for a pseudo
+$("e-qrl").hidden = /(^|\.)c54x\.org$/.test(location.hostname);
+function qrlCacher(t) { $("e-qrl-corps").style.display = "none"; $("e-qrl-img").replaceChildren(); txt($("e-qrl-voir"), "Afficher le QR code"); txt($("e-qrl-etat"), t || ""); }
+$("e-qrl-voir").onclick = () => {
+  if ($("e-qrl-corps").style.display !== "none") return qrlCacher();
+  const pseudo = $("e-qrl-pseudo").value.trim();
+  if (!pseudo) return txt($("e-qrl-etat"), "un pseudo d'abord : l'invitation est pour une personne");
+  txt($("e-qrl-etat"), "...");
+  api("api/qr-noeud", {pseudo}).then(d => {
+    if (!d.ok || !/^<svg[\s>]/.test(d.svg || "")) return qrlCacher(d.error || d.erreur || "QR code indisponible");
+    $("e-qrl-img").innerHTML = d.svg; $("e-qrl-img").querySelector("svg").style.width = "100%"; $("e-qrl-img").querySelector("svg").style.height = "auto";
+    txt($("e-qrl-noeud"), d.noeud || ""); txt($("e-qrl-lien"), d.lien || "");
+    $("e-qrl-corps").style.display = "flex"; txt($("e-qrl-voir"), "Masquer"); txt($("e-qrl-etat"), "invitation pour " + pseudo);
+  }).catch(e => qrlCacher("QR code indisponible (" + (e.message || e) + ")"));
+};
 $("n-son").onclick = () => (son ? sonCouper() : sonActiver()).then(() => { sonDire(); ms(); }, e => txt($("e-ms-etat"), "son : " + (e.message || e)));
 $("n-sortir").onclick = () => { sonCouper().then(() => { location.href = "_auth/signout"; }); };   // the Worker ends the session
 // « DEUX COMPTES »: the second account's console in a frame beside this one (/web/b/: the same console, under the Worker's

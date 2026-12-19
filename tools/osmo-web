@@ -29,6 +29,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -46,6 +47,37 @@ ETAPES = (("dsp", "DSP C54x (c54x_exe)"), ("qemu", "ARM Calypso (QEMU)"), ("osmo
 
 
 # ── the events of the engine, to every browser (Server-Sent Events) ──────────
+
+def qr_noeud(pseudo, noeud=""):
+    """[2026-12-19] THE QR CODE OF THIS NODE, for the app (« le QR en localhost »): on c54x.org the console's QR signs the
+    app in to c54x.org (the Worker); here it is an invitation of osmo-inscription (port 8088, its /admin/invitation,
+    this machine only): osmo://inscription?noeud=<address>&pseudo=<pseudo>&code=<16 characters>, one use. The app
+    opens it (scanned by the camera or by « Scanner le QR code ») and gets its SIP account on this node.
+    -> (dict, HTTP code)"""
+    try:
+        req = urllib.request.Request("http://127.0.0.1:8088/admin/invitation",
+                                     data=json.dumps({"pseudo": pseudo, "noeud": noeud}).encode(),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=4) as r:
+            inv = json.loads(r.read().decode())
+    except urllib.error.HTTPError as e:
+        try:
+            inv = json.loads(e.read().decode())
+        except ValueError:
+            inv = {"error": "osmo-inscription : HTTP %d" % e.code}
+        return {"ok": False, "error": inv.get("error") or "invitation refusee"}, 400
+    except (OSError, ValueError) as e:
+        return {"ok": False, "error": "osmo-inscription (port 8088) ne repond pas : %s" % e}, 503
+    if not inv.get("ok") or not inv.get("lien"):
+        return {"ok": False, "error": inv.get("error") or "invitation refusee"}, 400
+    try:
+        svg = subprocess.run(["qrencode", "-t", "SVG", "-m", "2", "-o", "-", inv["lien"]],
+                             capture_output=True, timeout=5, check=True).stdout.decode()
+    except (OSError, subprocess.SubprocessError) as e:
+        return {"ok": False, "error": "qrencode absent ou en echec (apt install qrencode) : %s" % e, "lien": inv["lien"]}, 500
+    svg = svg[svg.find("<svg"):] if "<svg" in svg else svg     # the bare <svg>, as the Worker's QR
+    return {"ok": True, "svg": svg, "lien": inv["lien"], "noeud": inv.get("noeud", "")}, 200
+
 class Diffusion:
     def __init__(self):
         self.files = set()
@@ -819,6 +851,10 @@ class Requete(BaseHTTPRequestHandler):
                 from urllib.parse import unquote
                 return self._json({} if admin else visiteurs.inscrire(qui, unquote(self.headers.get("X-Auth-Name") or "").strip()))
             return self._json(visiteurs.commande(qui, admin, d))
+        if u == "/api/qr-noeud":            # [2026-12-19] the QR code of THIS node: an invitation of osmo-inscription
+            if self._coeur_refuse():          # behind the sign-in (c54x.org), the administrator only
+                return
+            return self._json(*qr_noeud(str(d.get("pseudo") or ""), str(d.get("noeud") or "")))
         if u == "/api/commande":
             self._json(DIFFUSION.commande(d))
         elif u == "/api/vty":
