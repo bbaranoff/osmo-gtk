@@ -695,6 +695,22 @@ class Requete(BaseHTTPRequestHandler):
                 pass
             finally:
                 DIFFUSION.sortir(f)
+        elif u.path == "/api/qr-admin":
+            # [2026-12-19] the admin QR code of this node (app « Network Monitor admin »), the administrator's only
+            if self._coeur_refuse():
+                return
+            e = etat_wan()
+            adr = [a for a in ([e["wan"]] if e["wan"] else []) + APPLI_ADRESSES if a]
+            adr = list(dict.fromkeys(adr))
+            if not adr:
+                return self._json({"erreur": "l appli n est servie sur aucune adresse (option --appli)"}, 404)
+            lien = "osmo://noeud?h=%s&j=%s&n=%s" % (",".join(adr), jeton_admin(), re.sub(r"[^A-Za-z0-9._-]", "", e["nom"])[:40])
+            try:
+                svg = subprocess.run(["qrencode", "-t", "SVG", "-m", "2", "-o", "-", lien], capture_output=True, text=True, timeout=5).stdout
+                svg = svg[svg.find("<svg"):] if "<svg" in svg else ""
+            except (OSError, subprocess.SubprocessError):
+                svg = ""
+            return self._json({"adresses": adr, "nom": e["nom"], "wan": e["wan"], "hub": e["hub"], "svg": svg})
         elif u.path == "/api/code-noeud":
             # [2026-12-19] on the WAN hub: the turning code that lets a node join (osmo-agregation, 127.0.0.1:8095),
             # the administrator's only. 404 where this machine is not a hub (no osmo-agregation here).
@@ -1117,6 +1133,46 @@ def _appli_trames(sk):
 # flat line during the call. While our uplink is silent, the one of a peer that carries a burst is
 # served instead, named. Asked with seul=1, so that a peer never asks back (no ping-pong).
 PAIRS = []
+# [2026-12-19] THE ADMIN QR CODE: the app « Network Monitor admin » interconnects the nodes of its administrator.
+# Each node has a secret jeton (/var/lib/osmo-web/jeton-admin, 0600); its console shows it, to the administrator only,
+# in a QR code osmo://noeud?h=<its addresses>&j=<jeton>&n=<name>. On the app port (8081, LAN or tunnel), the jeton
+# allows ONE thing: /admin/etat (WAN state), /admin/code (the hub's turning code), /admin/agreger (osmo-agreger CODE).
+JETON_ADMIN = "/var/lib/osmo-web/jeton-admin"
+APPLI_ADRESSES = []
+HUB_PUBLIC = []                 # --hote of this machine: its public name, given to the nodes it aggregates
+
+
+def jeton_admin():
+    try:
+        with open(JETON_ADMIN) as f:
+            j = f.read().strip()
+        if re.match(r"^[A-Za-z0-9_-]{32,}$", j):
+            return j
+    except OSError:
+        pass
+    import secrets
+    j = secrets.token_urlsafe(32)
+    os.makedirs(os.path.dirname(JETON_ADMIN), exist_ok=True)
+    fd = os.open(JETON_ADMIN, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(j + "\n")
+    return j
+
+
+def etat_wan():
+    """This node in the WAN: its 10.99.0.x, and whether it is the hub (osmo-agregation answers)."""
+    d = {"nom": os.uname().nodename, "wan": None, "hub": False}
+    try:
+        out = subprocess.run(["ip", "-4", "-o", "addr", "show", "dev", "wg0"], capture_output=True, text=True, timeout=3).stdout.split()
+        d["wan"] = out[out.index("inet") + 1].split("/")[0] if "inet" in out else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:8095/code", timeout=2):
+            d["hub"] = True
+    except (OSError, ValueError):
+        pass
+    return d
 PAIRS_MUETS = {}                # peer -> time until which it is not asked again (it did not answer)
 
 
@@ -1152,8 +1208,60 @@ class AppliSpectre(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def _repondre(self, d, code=200):
+        b = json.dumps(d).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def _jeton_ok(self):
+        import hmac
+        j = (self.headers.get("X-Jeton-Admin") or "").strip()
+        if j and os.path.exists(JETON_ADMIN) and hmac.compare_digest(j, jeton_admin()):
+            return True
+        time.sleep(1)                       # a wrong jeton: slowly
+        self._repondre({"erreur": "jeton admin faux (rescanner le QR admin de ce noeud)"}, 403)
+        return False
+
+    def do_POST(self):
+        # [2026-12-19] the app « Network Monitor admin »: this node joins the WAN (osmo-agreger), with the hub's code
+        if urlparse(self.path).path != "/admin/agreger":
+            return self.send_error(404)
+        if not self._jeton_ok():
+            return
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            d = json.loads(self.rfile.read(min(n, 4096)) or b"{}")
+        except ValueError:
+            return self._repondre({"erreur": "json illisible"}, 400)
+        code, hub = str(d.get("code", "")), str(d.get("hub", ""))
+        if not re.match(r"^\d{6}$", code) or not re.match(r"^https://[A-Za-z0-9.-]+(:\d+)?$", hub):
+            return self._repondre({"erreur": "code (6 chiffres) ou hub (https://nom) invalide"}, 400)
+        try:
+            r = subprocess.run(["osmo-agreger", code, "--hub", hub], capture_output=True, text=True, timeout=180)
+            sortie = (r.stdout + r.stderr)[-1500:]
+            return self._repondre({"ok": r.returncode == 0, "sortie": sortie, "etat": etat_wan()}, 200 if r.returncode == 0 else 500)
+        except (OSError, subprocess.SubprocessError) as e:
+            return self._repondre({"erreur": "osmo-agreger : %s" % e}, 500)
+
     def do_GET(self):
         u = urlparse(self.path)
+        if u.path in ("/admin/etat", "/admin/code"):
+            if not self._jeton_ok():
+                return
+            e = etat_wan()
+            if u.path == "/admin/etat":
+                return self._repondre(e)
+            try:
+                with urllib.request.urlopen("http://127.0.0.1:8095/code", timeout=3) as r:
+                    c = json.loads(r.read())
+                c["hub"] = "https://" + (HUB_PUBLIC[0] if HUB_PUBLIC else "c54x.org")
+                return self._repondre(c)
+            except (OSError, ValueError):
+                return self._repondre({"erreur": "ce noeud n est pas le hub du WAN"}, 404)
         if u.path != "/psd":
             self.send_error(404)
             return
@@ -1198,6 +1306,8 @@ def appli(adresse):
     threading.Thread(target=accepter, daemon=True).start()
     h.daemon_threads = True
     threading.Thread(target=h.serve_forever, daemon=True).start()
+    if adresse not in APPLI_ADRESSES:
+        APPLI_ADRESSES.append(adresse)
     print("osmo-web : appli du telephone sur %s (trames ws 8080, spectres http 8081)" % adresse, flush=True)
 
 
@@ -1220,6 +1330,7 @@ def main():
     if ADMINS:
         visiteurs.lancer_menage()
     PAIRS[:] = a.pair
+    HUB_PUBLIC[:] = [h for h in a.hote if "." in h]
     DIFFUSION = Diffusion()
     # [2026-12-19] --appli takes an address OR an interface (wlp1s0, eth0): an interface is served at ITS current
     # IPv4 (DHCP moves it - 192.168.1.101 became .149 and the app lost the spectra). Not there yet (Wi-Fi coming
