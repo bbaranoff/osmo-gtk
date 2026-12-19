@@ -710,7 +710,8 @@ class Requete(BaseHTTPRequestHandler):
                 svg = svg[svg.find("<svg"):] if "<svg" in svg else ""
             except (OSError, subprocess.SubprocessError):
                 svg = ""
-            return self._json({"adresses": adr, "nom": e["nom"], "wan": e["wan"], "hub": e["hub"], "svg": svg})
+            return self._json({"adresses": adr, "nom": e["nom"], "wan": e["wan"], "hub": e["hub"], "svg": svg,
+                               "indicatif": e.get("indicatif"), "numeros": e.get("numeros"), "actif": e.get("actif"), "bancs": e.get("bancs", [])})
         elif u.path == "/api/code-noeud":
             # [2026-12-19] on the WAN hub: the turning code that lets a node join (osmo-agregation, 127.0.0.1:8095),
             # the administrator's only. 404 where this machine is not a hub (no osmo-agregation here).
@@ -1172,7 +1173,70 @@ def etat_wan():
             d["hub"] = True
     except (OSError, ValueError):
         pass
+    n = int(d["wan"].rsplit(".", 1)[1]) if d["wan"] else None
+    d["n"] = n
+    d["indicatif"] = INDICATIF_WAN.get(n)
+    d["numeros"] = "%d001XX" % n if n else None
+    d["actif"] = banc_actif()
+    if d["hub"]:
+        d["bancs"] = bancs_du_wan()
     return d
+
+
+def banc_actif():
+    """True: the core and the radio chain all run; False: nothing; « partiel » between."""
+    e = etat_du_banc()
+    v = [c["vivant"] for c in e["coeur"]] + [bool(x["pid"]) for x in e["etapes"]]
+    return True if v and all(v) else False if not any(v) else "partiel"
+
+
+# [2026-12-19] the indicatif of each bench of the WAN (node N at 10.99.0.N; its mobiles N001XX). The same table as
+# osmo-agregation (1, the hub, 11).
+INDICATIF_WAN = {1: "11", 2: "22", 3: "53", 4: "44", 5: "55", 6: "66", 7: "57", 8: "88", 9: "59"}
+
+
+def bancs_du_wan():
+    """On the hub: the benches of the WAN - its trunks (wan_nN_op1 in Asterisk), their tunnel handshake, their name."""
+    vus = {1}
+    try:
+        out = subprocess.run(["asterisk", "-rx", "pjsip show endpoints"], capture_output=True, text=True, timeout=5).stdout
+        vus |= {int(x) for x in re.findall(r"wan_n(\d+)_op\d+", out)}
+    except (OSError, subprocess.SubprocessError):
+        pass
+    noms = {}
+    try:
+        with open("/var/lib/osmo-agregation/noeuds.json") as f:
+            noms = {int(k): v.get("nom", "") for k, v in json.load(f).items() if k.isdigit() and 1 <= int(k) <= 9}
+        vus |= set(noms)
+    except (OSError, ValueError, AttributeError):
+        pass
+    contact = {}
+    try:
+        ips = subprocess.run(["wg", "show", "wg0", "allowed-ips"], capture_output=True, text=True, timeout=3).stdout
+        hs = dict(l.split("\t")[:2] for l in subprocess.run(["wg", "show", "wg0", "latest-handshakes"],
+                                                             capture_output=True, text=True, timeout=3).stdout.splitlines() if "\t" in l)
+        for l in ips.splitlines():
+            m = re.match(r"(\S+)\t.*10\.99\.0\.(\d+)/32", l)
+            if m and int(hs.get(m.group(1), "0")) > 0:
+                contact[int(m.group(2))] = int(time.time()) - int(hs[m.group(1)])
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+
+    def actif(n):
+        if n == 1:
+            return banc_actif()
+        try:
+            with urllib.request.urlopen("http://10.99.0.%d:8081/actif" % n, timeout=2) as r:
+                return json.loads(r.read()).get("actif")
+        except (OSError, ValueError):
+            return None
+    res = {}
+    fils = [threading.Thread(target=lambda n=n: res.__setitem__(n, actif(n)), daemon=True) for n in sorted(vus)]
+    [f.start() for f in fils]
+    [f.join(3) for f in fils]
+    return [{"n": n, "adresse": "10.99.0.%d" % n, "indicatif": INDICATIF_WAN.get(n), "numeros": "%d001XX" % n,
+             "nom": "hub" if n == 1 else noms.get(n, ""), "contact": 0 if n == 1 else contact.get(n), "actif": res.get(n)}
+            for n in sorted(vus)]
 PAIRS_MUETS = {}                # peer -> time until which it is not asked again (it did not answer)
 
 
@@ -1249,6 +1313,8 @@ class AppliSpectre(BaseHTTPRequestHandler):
 
     def do_GET(self):
         u = urlparse(self.path)
+        if u.path == "/actif":                  # [2026-12-19] for the hub's list: running or not, nothing more
+            return self._repondre({"actif": banc_actif()})
         if u.path in ("/admin/etat", "/admin/code"):
             if not self._jeton_ok():
                 return

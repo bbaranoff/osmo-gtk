@@ -197,15 +197,6 @@ html.m .mg-outils { flex-wrap:wrap; } html.m .mg-smileys { font-size:20px; } htm
     </div>
   </div>
   <!-- [2026-12-19] the ADMIN QR code of this node: the app « Network Monitor admin » interconnects its nodes -->
-  <div id="e-adm" hidden style="margin:8px 0;padding:10px 12px;border:2px solid var(--rouge, #c33)">
-    <div class="barre"><b>🛡 QR admin (interconnexion des nœuds)</b><button class="b" id="e-adm-voir">Afficher le QR admin</button><span class="pousse mono" id="e-adm-etat"></span></div>
-    <div id="e-adm-corps" style="display:none;gap:16px;align-items:center;flex-wrap:wrap;margin-top:8px">
-      <div id="e-adm-qr" style="width:180px;flex:none;background:#fff"></div>
-      <p style="margin:0;flex:1;min-width:220px">À scanner avec l'appli <b>Network Monitor admin</b>, et par toi seul : ce QR porte le jeton secret de ce nœud (il permet de l'agréger au WAN à distance). Scanne celui de chaque nœud que tu administres, et celui du hub ; l'appli les interconnecte d'un bouton.<br>
-      Adresses : <span class="mono" id="e-adm-adr"></span></p>
-    </div>
-  </div>
-  <!-- [2026-12-19] the ADMIN QR code of this node: the app « Network Monitor admin » interconnects its nodes -->
   <div id="e-adm" hidden style="margin:8px 0;padding:10px 12px;border:2px solid #c33">
     <div class="barre"><b>🛡 QR admin (interconnexion des nœuds)</b><button class="b" id="e-adm-voir">Afficher le QR admin</button><span class="pousse mono" id="e-adm-etat"></span></div>
     <div id="e-adm-corps" style="display:none;gap:16px;align-items:center;flex-wrap:wrap;margin-top:8px">
@@ -213,6 +204,7 @@ html.m .mg-outils { flex-wrap:wrap; } html.m .mg-smileys { font-size:20px; } htm
       <p style="margin:0;flex:1;min-width:220px">À scanner avec l'appli <b>Network Monitor admin</b>, et par toi seul : ce QR porte le jeton secret de ce nœud (il permet de l'agréger au WAN à distance). Scanne celui de chaque nœud que tu administres, et celui du hub ; l'appli les interconnecte d'un bouton.<br>
       Adresses : <span class="mono" id="e-adm-adr"></span></p>
     </div>
+    <div id="e-adm-bancs" style="margin-top:8px"></div>
   </div>
   <div class="cartes" id="e-etapes"></div>
   <div class="cartes" id="e-coeur"></div>
@@ -670,6 +662,17 @@ fetch("api/qr-admin", {cache: "no-store"}).then(r => r.ok ? r.json() : null).the
   if (!d || !/^<svg[\s>]/.test(d.svg || "")) return;
   $("e-adm").hidden = false;
   txt($("e-adm-adr"), d.adresses.join(", ") + (d.hub ? " · hub du WAN" : d.wan ? " · dans le WAN" : " · hors WAN"));
+  txt($("e-adm-etat"), d.indicatif ? "ce banc : indicatif " + d.indicatif + " · mobiles " + d.numeros : "hors WAN : pas d'indicatif");
+  // the hub: every bench of the WAN - its indicatif, connected (tunnel) and active (bench running)
+  if ((d.bancs || []).length) {
+    const t = document.createElement("table"); t.className = "mono"; t.style.borderCollapse = "collapse";
+    const lg = (cells, th) => { const tr = document.createElement("tr"); cells.forEach(c => { const x = document.createElement(th ? "th" : "td"); x.textContent = c; x.style.padding = "2px 10px"; x.style.textAlign = "left"; tr.append(x); }); t.append(tr); };
+    lg(["banc", "adresse", "indicatif", "mobiles", "nom", "connecté", "actif"], true);
+    d.bancs.forEach(b => lg(["n" + b.n, b.adresse, b.indicatif || "?", b.numeros, b.nom || "",
+      b.contact === 0 ? "ici" : b.contact == null ? "✗ jamais vu" : b.contact < 180 ? "✓ (" + b.contact + " s)" : "✗ " + Math.round(b.contact / 60) + " min",
+      b.actif === true ? "✓" : b.actif === false ? "✗ arrêté" : b.actif === "partiel" ? "◐ partiel" : "?"]));
+    const h = document.createElement("b"); h.textContent = "Bancs du WAN"; $("e-adm-bancs").replaceChildren(h, t);
+  }
   $("e-adm-voir").onclick = () => {
     const c = $("e-adm-corps");
     if (c.style.display !== "none") { c.style.display = "none"; $("e-adm-qr").replaceChildren(); txt($("e-adm-voir"), "Afficher le QR admin"); return; }
