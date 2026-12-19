@@ -709,6 +709,7 @@ class Requete(BaseHTTPRequestHandler):
                 try:
                     d["svg"] = subprocess.run(["qrencode", "-t", "SVG", "-m", "2", "-o", "-", d["lien"]],
                                               capture_output=True, text=True, timeout=5).stdout
+                    d["svg"] = d["svg"][d["svg"].find("<svg"):] if "<svg" in d["svg"] else ""    # without the <?xml ...?>
                 except (OSError, subprocess.SubprocessError):
                     d["svg"] = ""
                 return self._json(d)
