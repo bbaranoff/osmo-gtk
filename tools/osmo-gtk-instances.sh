@@ -136,7 +136,9 @@ demarrer() {   # N APP MODELE/FICHIER
     # (dspcon --dl-rom-web: ~/.cache/dspcon/rom), whatever the bench runs on; DSPCON_ROM_TI names another.
     case "$mf" in magnetite/*)
         rom=""
-        local d; for d in "${DSPCON_ROM_TI:-}" "$HOME/.cache/dspcon/rom" /root/.cache/dspcon/rom \
+        # DSPCON_ROM_TI is taken as given when it holds a ROM at all (to try another ROM under TI's firmware)
+        [ -n "${DSPCON_ROM_TI:-}" ] && [ -s "$DSPCON_ROM_TI/calypso_dsp.PROM0.bin" ] && rom="$DSPCON_ROM_TI"
+        local d; [ -n "$rom" ] || for d in "$HOME/.cache/dspcon/rom" /root/.cache/dspcon/rom \
                           ${SUDO_USER:+"$(getent passwd "$SUDO_USER" | cut -d: -f6)/.cache/dspcon/rom"}; do
             [ -n "$d" ] && [ -s "$d/calypso_dsp.PROM1.bin" ] && { rom="$d"; break; }
         done

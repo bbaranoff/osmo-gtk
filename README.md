@@ -38,6 +38,11 @@ The bench's GTK windows, taken out of osmo-operator on 2026-12-06
 - `osmo-gtk` (also `constellation`, `iq-visual`, `osmo-ms-pont`): the window;
 - `c123` (also `osmo-c123`): the phone, `c123 --modele c139`, `c123 --instance 2`;
 - `IC-gtk`: the chips.
+- `tools/osmo-gtk-instances.sh`: the other phones of the bench (instances 2..6 of `interface`), as
+  the tab Mobile starts them. A firmware alone: `OSMO_FW_INSTANCE=3 osmo-gtk-instances.sh start
+  magnetite c139-flash.img` (`liste` names them, `stop` stops it). A Magnetite takes TI's DSP ROM
+  (`dspcon --dl-rom-web`, `~/.cache/dspcon/rom`) whatever ROM the bench runs on; `DSPCON_ROM_TI`
+  names another ROM, taken as given, and `OSMO_FW_ENV` adds variables to its environment.
 
 The window and `c123` print their role in yellow at start.
 
