@@ -122,7 +122,7 @@ demarrer() {   # N APP MODELE/FICHIER
         # (keypad dead, DSP at 0 instruction per frame, « Searching » for ever). Registered with it on
         # the PPA bench (instance 2, LOCATION UPDATING ACCEPT, TMSI) one minute after the start.
         local sim; sim="$(interface instance "$N" abonne)" || dire "instance $N : abonne HLR non cree : le reseau refusera la SIM"
-        INST_ENV="MS_MAGNETITE=1 CALYPSO_BSP_RATTRAPE=1 CALYPSO_TI_VOCODEUR_OFF=1 CALYPSO_VSP=0 CALYPSO_TPU_DSP_EN_RELU=1 CALYPSO_LCD=c139${sim:+ CALYPSO_SIM_CFG=$sim}" ;;
+        INST_ENV="MS_MAGNETITE=1 CALYPSO_BSP_RATTRAPE=1 CALYPSO_TI_VOCODEUR_OFF=1 CALYPSO_VSP=0 CALYPSO_TPU_DSP_EN_RELU=1 CALYPSO_LCD=c139${sim:+ CALYPSO_SIM_CFG=$sim}${OSMO_FW_ENV:+ $OSMO_FW_ENV}" ;;
     esac
     # [2026-12-17] THE ROM OF THE BENCH, NOT THE TI DUMP OF THE CACHE. The bench phone (instance 1)
     # runs on the free ROM (osmocom --rom-free: dspcon -r .../rom-libre/images) and calls under
