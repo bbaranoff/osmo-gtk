@@ -881,6 +881,11 @@ class Requete(BaseHTTPRequestHandler):
             except ValueError:
                 return self._json({"erreur": "pcm attendu"}, 400)
             return self._json({"ok": visiteurs.micro(a[1], pcm)})
+        if u == "/api/wan":                 # [2026-12-20] the app of a signed-in client: ITS WireGuard (osmo-agregation)
+            qui, _ = self._qui()
+            if not qui:
+                return self._json({"erreur": "connecte-toi a c54x.org"}, 403)
+            return self._json(*wan_client(str(d.get("cle") or ""), str(d.get("nom") or ""), qui))
         if u == "/api/sip":                 # the app: HIS SIP account, with the same sign-in (osmo_web_visiteurs.tel)
             qui, admin = self._qui()
             return self._json(*visiteurs.tel(qui, admin, bool(d.get("nouveau"))))
@@ -1238,9 +1243,43 @@ def bancs_du_wan():
     fils = [threading.Thread(target=lambda n=n: res.__setitem__(n, actif(n)), daemon=True) for n in sorted(vus)]
     [f.start() for f in fils]
     [f.join(3) for f in fils]
+    ouv = ouverts_wan()
     return [{"n": n, "adresse": "10.99.0.%d" % n, "indicatif": INDICATIF_WAN.get(n), "numeros": "%d001XX" % n,
-             "nom": "hub" if n == 1 else noms.get(n, ""), "contact": 0 if n == 1 else contact.get(n), "actif": res.get(n)}
+             "nom": "hub" if n == 1 else noms.get(n, ""), "contact": 0 if n == 1 else contact.get(n), "actif": res.get(n),
+             "ouvert": n in ouv}
             for n in sorted(vus)]
+# [2026-12-20] THE CLIENTS OF c54x.org IN THE WAN: a signed-in account gets its WireGuard from the hub (osmo-agregation
+# /noeud/client, 10.99.0.128..254). By default it reaches nothing through it; the administrator opens bench by bench
+# (the admin app, /admin/ouvrir), and the hub's firewall then lets the clients reach that bench as users.
+def _agregation(chemin, corps=None):
+    """osmo-agregation on this machine (the hub): (answer, code)."""
+    try:
+        req = urllib.request.Request("http://127.0.0.1:8095" + chemin, method="POST" if corps is not None else "GET",
+                                     data=json.dumps(corps).encode() if corps is not None else None,
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.loads(r.read()), 200
+    except urllib.error.HTTPError as e:
+        try:
+            return json.loads(e.read()), e.code
+        except ValueError:
+            return {"erreur": "HTTP %d" % e.code}, e.code
+    except (OSError, ValueError) as e:
+        return {"erreur": "ce noeud n est pas le hub du WAN (%s)" % e}, 404
+
+
+def ouverts_wan():
+    d, c = _agregation("/ouverts")
+    return set(d.get("ouverts", [])) if c == 200 else set()
+
+
+def wan_client(cle, nom, qui):
+    d, c = _agregation("/noeud/client", {"cle": cle.strip(), "nom": nom, "qui": qui})
+    if c == 200:
+        d["noeuds"] = [{"n": n, "adresse": "10.99.0.%d" % n, "indicatif": INDICATIF_WAN.get(n)} for n in d.get("ouverts", [])]
+    return d, c
+
+
 PAIRS_MUETS = {}                # peer -> time until which it is not asked again (it did not answer)
 
 
@@ -1297,7 +1336,7 @@ class AppliSpectre(BaseHTTPRequestHandler):
     def do_POST(self):
         # [2026-12-19] the app « Network Monitor admin »: this node joins the WAN (osmo-agreger), with the hub's code
         chemin = urlparse(self.path).path
-        if chemin not in ("/admin/agreger", "/admin/retirer"):
+        if chemin not in ("/admin/agreger", "/admin/retirer", "/admin/ouvrir"):
             return self.send_error(404)
         if not self._jeton_ok():
             return
@@ -1306,6 +1345,10 @@ class AppliSpectre(BaseHTTPRequestHandler):
             d = json.loads(self.rfile.read(min(n, 4096)) or b"{}")
         except ValueError:
             return self._repondre({"erreur": "json illisible"}, 400)
+        if chemin == "/admin/ouvrir":
+            # [2026-12-20] the hub: opens / closes bench n to the clients of c54x.org (osmo-agregation /noeud/ouvrir)
+            r = _agregation("/noeud/ouvrir", {"n": d.get("n"), "ouvert": bool(d.get("ouvert"))})
+            return self._repondre(*r)
         if chemin == "/admin/retirer":
             # [2026-12-19] the hub: undo the link of bench n (osmo-agregation, 127.0.0.1:8095/noeud/retirer)
             try:
