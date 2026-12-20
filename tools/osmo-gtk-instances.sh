@@ -130,6 +130,18 @@ demarrer() {   # N APP MODELE/FICHIER
     # SDCCH (FIRE KO, FBSB 255 for ever) and 190001 could neither call nor be called. Order:
     # DSPCON_ROM, the -r of the bench's dspcon, the free ROM, the cache.
     local rom="${DSPCON_ROM:-}" r=()
+    # [2026-12-20] EXCEPT THE TI FIRMWARE: Magnetite loads its own DSP boot code and patches, written
+    # for TI's mask ROM. On the free ROM the DSP derails at its first frame ("[deraille] DSP executing
+    # 0x0000", then 0 instruction per frame): no radio, « Searching » for ever. It takes TI's dump
+    # (dspcon --dl-rom-web: ~/.cache/dspcon/rom), whatever the bench runs on; DSPCON_ROM_TI names another.
+    case "$mf" in magnetite/*)
+        rom=""
+        local d; for d in "${DSPCON_ROM_TI:-}" "$HOME/.cache/dspcon/rom" /root/.cache/dspcon/rom \
+                          ${SUDO_USER:+"$(getent passwd "$SUDO_USER" | cut -d: -f6)/.cache/dspcon/rom"}; do
+            [ -n "$d" ] && [ -s "$d/calypso_dsp.PROM1.bin" ] && { rom="$d"; break; }
+        done
+        [ -n "$rom" ] || rater "Magnetite : la ROM DSP de TI manque (sudo dspcon --dl-rom-web) ; la ROM libre ne porte pas le firmware TI" ;;
+    esac
     if [ -z "$rom" ]; then
         local p; for p in $(pgrep -x dspcon 2>/dev/null); do
             local c; c="$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)"
