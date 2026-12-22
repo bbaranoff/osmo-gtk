@@ -41,6 +41,7 @@ from osmo_gtk_page_kconfig import PageKconfig  # noqa: E402
 from osmo_gtk_page_tests import PageTests  # noqa: E402
 from osmo_gtk_page_notebooks import PageNotebooks  # noqa: E402
 from osmo_gtk_page_wiki import PageWiki  # noqa: E402
+from osmo_gtk_page_navigateur import PageNavigateur  # noqa: E402
 from osmo_gtk_page_trunk import PageTrunk  # noqa: E402
 from osmo_gtk_page_journaux import PageJournaux  # noqa: E402
 from osmo_gtk_page_telephones import PageTelephones  # noqa: E402
@@ -48,7 +49,7 @@ from osmo_gtk_page_etat import PageEtat  # noqa: E402
 from osmo_gtk_air import PageAir  # noqa: E402
 
 
-class Fenetre(PageCoeur, PageInstall, PageFirmware, PageMobile, PageReseau, PageKconfig, PageTests, PageNotebooks, PageWiki, PageTrunk, PageJournaux, PageTelephones, PageEtat, PageAir, Gtk.Window):
+class Fenetre(PageCoeur, PageInstall, PageFirmware, PageMobile, PageReseau, PageKconfig, PageTests, PageNotebooks, PageWiki, PageNavigateur, PageTrunk, PageJournaux, PageTelephones, PageEtat, PageAir, Gtk.Window):
     A5_NOMS = ("A5/0 (en clair)", "A5/1", "A5/3", "A5/0 ou 1", "A5/0, 1 ou 3")
 
     def __init__(self, demo):
@@ -393,7 +394,8 @@ class Fenetre(PageCoeur, PageInstall, PageFirmware, PageMobile, PageReseau, Page
         for f, t in ((self._onglet_kconfig, "Kconfig"), (self._onglet_tests, "Tests"),
                      (self._onglet_mobile, "Mobile"), (self._onglet_reseau, "Reseau"),
                      (self._onglet_telephones, "Telephones"), (self._onglet_trunk, "Trunk SIP"),
-                     (self._onglet_notebooks, "Notebooks"), (self._onglet_wiki, "Wiki"), (self._onglet_infos, "Infos"),
+                     (self._onglet_notebooks, "Notebooks"), (self._onglet_wiki, "Wiki"),
+                     (self._onglet_navigateur, "Navigateur"), (self._onglet_infos, "Infos"),
                      (self._onglet_install, "Installation"), (self._onglet_etat, "Etat"),
                      (self._onglet_netmon, "Network Monitor")):
             page = f()

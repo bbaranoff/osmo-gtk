@@ -36,7 +36,7 @@ GROUPES = (
     ("Vrais telephones", ("Telephones", "Network Monitor")),
     ("Banc", ("Etat", "Infos", "Journaux")),
     ("Construire", ("Kconfig", "Installation", "Tests")),
-    ("Documentation", ("Wiki", "Notebooks")),
+    ("Documentation", ("Wiki", "Notebooks", "Navigateur")),
 )
 # identifier of the page -> the name shown (a page missing here shows its identifier)
 NOMS = {
@@ -72,6 +72,7 @@ RESUMES = {
     "Installation": "les etapes de install.sh et leur etat sur cette machine",
     "Tests": "rejeu DSP, ROM, TOA, banc-max, pytest, TTCN-3",
     "Notebooks": "les carnets du wiki, executables cellule par cellule",
+    "Navigateur": "un navigateur web qui sort par le GPRS d un telephone du banc, jamais par l adresse de l ordinateur",
     "Wiki": "README, wiki, documentation de c54x_exe",
 }
 ETAT = os.path.join(GLib.get_user_config_dir(), "osmo-gtk", "nav.json")
